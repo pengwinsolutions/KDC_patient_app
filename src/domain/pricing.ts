@@ -74,3 +74,6 @@ export function pharmacyDelivery(afterDiscount: number, fee: number, freeAbove: 
   if (afterDiscount >= freeAbove) return { fee: 0, toFree: 0 }
   return { fee, toFree: Math.ceil(freeAbove - afterDiscount) }
 }
+
+/** How long a refund takes to reach the original payment method (one phrase everywhere). */
+export const REFUND_DAYS = '5–7 working days'

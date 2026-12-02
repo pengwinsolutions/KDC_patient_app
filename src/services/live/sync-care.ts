@@ -17,8 +17,12 @@ registerDomain({
   name: 'doctors',
   async load() {
     const d = doctors()
-    const [, , , saved] = await Promise.all([d.loadCareRules(), d.loadSpecialties(), d.loadFeatured(), d.loadSaved()])
-    discovery().setState({ savedDoctorIds: saved })
+    // Each part lands on its own: saved doctors still show when, say, the featured list failed.
+    const results = await Promise.allSettled([d.loadCareRules(), d.loadSpecialties(), d.loadFeatured(), d.loadSaved()])
+    const saved = results[3]
+    if (saved.status === 'fulfilled') discovery().setState({ savedDoctorIds: saved.value })
+    const failed = results.find((r): r is PromiseRejectedResult => r.status === 'rejected')
+    if (failed) throw failed.reason
   },
   clear() {
     discovery().getState().reset()

@@ -48,7 +48,7 @@ import {
   KeyValue,
   FilterChip,
 } from '../components/ui/Display'
-import { Banner, Modal, Skeleton, Timeline, type TimelineStep } from '../components/ui/Feedback'
+import { Banner, Modal, SheetModal, Skeleton, Timeline, type TimelineStep } from '../components/ui/Feedback'
 import { SlotGroup, DateStrip } from '../components/ui/Scheduling'
 import { TestCard, LabCard, AddressCard } from '../components/cards/index'
 import { ReportPage, PAGE_W, PAGE_H } from '../components/ui/ReportPage'
@@ -56,7 +56,7 @@ import { rupee } from '../mock-data/mock'
 import { SCENE } from '../mock-data/media'
 import { MemberDiscountLine, PlusTag } from '../components/ui/Membership'
 import { useNav } from '../navigation/navigation'
-import type { LabTest } from '../types'
+import type { DiagnosticOrder, LabTest } from '../types'
 import { getLab, getTest, getTestDetail, labReport, useCatalog } from '../store/catalog'
 import { PREVIEW_BILLED_TEST, PREVIEW_DETAIL_TEST, useDiagnosticsDraft } from '../store/diagnosticsDraft'
 import { diagnosticOrderById, useOrders } from '../store/orders'
@@ -71,17 +71,18 @@ import { useNow } from '../hooks/useNow'
 import { useQuery } from '@tanstack/react-query'
 import { useLabsFor, useTestDetail, useTestSearch } from '../hooks/queries'
 import { cheapestLabPrice, labPriceFor, searchReports, sortLabs, type LabSort, type ReportFilter, type TestFilter } from '../domain/catalogue'
-import { collectionWindow, diagnosticSlots, formatShort, istParts, MOCK_TODAY, MONTH_NAMES, toIso, type CalendarDate } from '../domain/schedule'
+import { collectionWindow, diagnosticSlots, formatShort, from24h, istParts, MOCK_TODAY, MONTH_NAMES, toIso, type CalendarDate } from '../domain/schedule'
 import { LIVE } from '../services/config'
 import { errorMessage } from '../services/errors'
-import { loadLabBooking, loadLabSlots, slotGroups } from '../services/live/diagnostics'
+import { loadLabBooking, loadLabSlots, rescheduleLabBooking, slotGroups } from '../services/live/diagnostics'
 import { api } from '../services/live/http'
 import { loadReport, useReportDetails } from '../services/live/reports'
 import { pincodeOf } from '../services/live/serviceability'
 import { syncOne } from '../services/live/sync'
 import '../services/live/sync-commerce'
 import { currentStage, DIAGNOSTIC_STAGES, stageState } from '../domain/orderTracking'
-import { labTestPrice } from '../domain/pricing'
+import { REFUND_DAYS } from '../domain/pricing'
+import { homeCollectionFee, labBookingPrice, labVisitSaving } from '../domain/labPrice'
 import { NoResultsBody } from './states'
 import { hasCriticalResult, labFlag, type LabFlagKind } from '../domain/medical'
 import { plural } from '../domain/plural'
@@ -104,17 +105,13 @@ function useTestActions() {
   })
 }
 
-/** Lab price of the booking's test, reduced for a walk-in. */
+/** Lab price of the booking's test (less the lab-visit discount) and the home-collection fee, as the server prices it. */
 function useDraftPrice() {
   const testId = useDiagnosticsDraft((s) => s.testId)
   const labId = useDiagnosticsDraft((s) => s.labId)
   const method = useDiagnosticsDraft((s) => s.method)
-  const test = getTest(testId ?? PREVIEW_BILLED_TEST)
-  const lab = getLab(labId)
   useCatalog((s) => s.labs)
-  const visitDiscount = method === 'Lab Visit' ? 50 : 0
-  if (LIVE) return Math.max(0, (lab.id ? labPriceFor(test, lab) : test.price) - visitDiscount)
-  return labTestPrice(test.price, lab.price) - visitDiscount
+  return labBookingPrice(getTest(testId ?? PREVIEW_BILLED_TEST), getLab(labId), method)
 }
 
 const CAT_ICON: Record<string, React.ComponentType<any>> = {
@@ -601,7 +598,7 @@ export function CollectionMethodScreen() {
       Icon: Home,
       title: 'Home collection',
       blurb: 'A trained phlebotomist visits your address and collects the sample.',
-      price: 'Free',
+      price: homeCollectionFee() > 0 ? rupee(homeCollectionFee()) : 'Free',
       points: ['No travel, no waiting', 'Early-morning slots from 6:30 AM', 'Sealed, barcoded sample tubes'],
       tag: 'Recommended',
     },
@@ -610,7 +607,7 @@ export function CollectionMethodScreen() {
       Icon: Building2,
       title: 'Visit the lab',
       blurb: 'Walk in to the partner lab at a time that suits you.',
-      price: `Save ${rupee(50)}`,
+      price: `Save ${rupee(labVisitSaving())}`,
       points: ['No appointment needed', 'Report may be ready sooner', 'Open 7:00 AM – 9:00 PM'],
     },
   ].filter((o) => (homeOn && !notHere) || o.id !== 'Home Collection')
@@ -712,14 +709,15 @@ function useLiveSlotDays(enabled: boolean, labCode: string) {
     enabled,
     staleTime: 30_000,
   })
-  return { dates, slots: query.data, pending: query.isPending, error: query.error }
+  return { dates, slots: query.data, pending: query.isPending, error: query.error, refetch: query.refetch }
 }
 
 export function DiagnosticSlotScreen() {
   const nav = useNav()
   const draft = useDiagnosticsDraft()
   const pricing = usePricing()
-  const price = useDraftPrice()
+  const draftPrice = useDraftPrice()
+  const price = draftPrice.base + draftPrice.homeFee
   const described = getTest(draft.testId ?? PREVIEW_DETAIL_TEST)
   const live = useLiveSlotDays(LIVE, draft.labId)
   // A lab visit is easy to pick by mistake: say plainly that nobody comes, and offer home
@@ -731,7 +729,7 @@ export function DiagnosticSlotScreen() {
   const liveIndex = live.dates.findIndex((d) => toIso(d) === toIso(draft.date))
   const groups = LIVE ? slotGroups(live.slots?.[liveIndex] ?? [], draft.time) : diagnosticSlots(draft.date.day, draft.time)
   const window = draft.time ? collectionWindow(draft.time) : null
-  const member = pricing.memberPrice(price, 'diagnostics')
+  const member = pricing.memberPrice(draftPrice.base, 'diagnostics') + draftPrice.homeFee
   const days = LIVE
     ? live.dates.map((d, i) => {
         const free = live.slots?.[i]?.filter((x) => x.available).length ?? 0
@@ -939,9 +937,67 @@ function CollectionCodeCard({ code, onTheWay }: { code: string; onTheWay: boolea
   )
 }
 
+/** Live: move a lab booking to another collection window of the same lab (the server checks the window and the moves left). */
+function LabRescheduleSheet({ booking, onClose }: { booking: DiagnosticOrder; onClose: () => void }) {
+  const live = useLiveSlotDays(true, booking.labId)
+  const [day, setDay] = React.useState(0)
+  const [start, setStart] = React.useState<string | null>(null)
+  const [busy, setBusy] = React.useState(false)
+  const free = (live.slots?.[day] ?? []).filter((s) => s.available)
+  const days = live.dates.map((d, i) => {
+    const n = live.slots?.[i]?.filter((x) => x.available).length ?? 0
+    return { date: d.day, dow: DOW[new Date(Date.UTC(d.year, d.month, d.day)).getUTCDay()], slots: n, disabled: Boolean(live.slots) && n === 0 }
+  })
+  const confirm = async () => {
+    if (!start || busy) return
+    setBusy(true)
+    try {
+      useOrders.getState().upsertDiagnostic(await rescheduleLabBooking(booking.id, start))
+    } catch (e) {
+      setBusy(false)
+      showToast(errorMessage(e, 'We could not move this booking. Please try another time.'), 'critical')
+      void live.refetch?.()
+      return
+    }
+    showToast('Collection rescheduled', 'success')
+    onClose()
+  }
+  return (
+    <SheetModal
+      visible
+      onClose={onClose}
+      title="Choose a new time"
+      subtitle={booking.reschedulesLeft !== undefined ? `${booking.reschedulesLeft} change${booking.reschedulesLeft === 1 ? '' : 's'} left for this booking` : undefined}
+      footer={
+        <Button disabled={!start} loading={busy} onClick={confirm}>
+          Move collection
+        </Button>
+      }
+    >
+      <Div className="-mx-5">
+        <DateStrip days={days} selected={live.dates[day]?.day ?? 0} onSelect={(d) => { setDay(Math.max(0, live.dates.findIndex((x) => x.day === d))); setStart(null) }} />
+      </Div>
+      <Div className="mt-4 flex-row flex-wrap gap-2 pb-2">
+        {live.pending && <Skeleton className="h-[44px] w-full" rounded={14} />}
+        {!live.pending && free.length === 0 && <P className="text-body-sm text-ink-500">{live.error ? errorMessage(live.error) : 'No collection windows left on this day. Try another day.'}</P>}
+        {free.map((s) => (
+          <Btn
+            key={s.startsAt}
+            onPress={() => setStart(s.startsAt)}
+            className={`tap rounded-chip px-3.5 py-2.5 text-body-sm font-semibold ${start === s.startsAt ? 'bg-brand-600 text-white' : 'bg-ink-50 text-ink-800'}`}
+          >
+            {collectionWindow(from24h(s.time)).compact}
+          </Btn>
+        ))}
+      </Div>
+    </SheetModal>
+  )
+}
+
 export function DiagnosticTrackingScreen() {
   const nav = useNav()
   const [confirming, setConfirming] = React.useState(false)
+  const [moving, setMoving] = React.useState(false)
   const orders = useOrders((s) => s.diagnostics)
   const now = useNow(5000)
   const code: string | undefined = nav.params.id
@@ -973,6 +1029,8 @@ export function DiagnosticTrackingScreen() {
   const canCancel = LIVE ? Boolean(b.canCancel) : !cancelled && !finished
   // Live: what cancelling refunds comes from the server (cash collected at the door included), not from the payment type.
   const [refund, setRefund] = React.useState<number | null>(null)
+  const [quoteFailed, setQuoteFailed] = React.useState(false)
+  const [cancelling, setCancelling] = React.useState(false)
   React.useEffect(() => {
     if (!LIVE || !confirming || !code) return
     let live = true
@@ -983,17 +1041,24 @@ export function DiagnosticTrackingScreen() {
         const quoted = v.cancelRefund ?? (v.paymentStatus === 'paid' || v.paymentStatus === 'partially_refunded' ? v.bill?.total : 0)
         setRefund(Number(quoted ?? 0) || 0)
       })
-      .catch(() => live && setRefund(null))
+      .catch(() => {
+        if (!live) return
+        setRefund(null)
+        setQuoteFailed(true)
+      })
     return () => {
       live = false
     }
   }, [confirming, code])
-  const refundText = (amount: number) => (b.paymentType === 'cash' ? `${rupee(amount)} you paid in cash will be refunded. Our team will contact you to return it.` : `${rupee(amount)} will be refunded to the original payment method within 3–5 working days.`)
+  const refundText = (amount: number) => (b.paymentType === 'cash' ? `${rupee(amount)} you paid in cash will be refunded. Our team will contact you to return it.` : `${rupee(amount)} will be refunded to the original payment method within ${REFUND_DAYS}.`)
   const reportCode = b.reportCodes?.[0]
   const cancelBooking = async () => {
+    if (cancelling) return
+    setCancelling(true)
     try {
       await useOrders.getState().cancelDiagnostic(b.id)
     } catch (e) {
+      setCancelling(false)
       setConfirming(false)
       showToast(errorMessage(e, 'We could not cancel this booking. Please try again.'), 'critical')
       return
@@ -1051,6 +1116,26 @@ export function DiagnosticTrackingScreen() {
 
       <Div className="flex-1 gap-4 px-5 pb-[112px] pt-4">
         {LIVE && b.paymentRequired && <PayNowCard code={b.id} amount={b.amount} holdExpiresAt={b.holdExpiresAt} what="booking" />}
+        {/* Live: a missed window, or a sample to collect again, says so plainly (the server's facts). */}
+        {LIVE && b.recollection && (
+          <Banner
+            tone="caution"
+            icon={<AlertTriangle className="h-[16px] w-[16px]" strokeWidth={2.2} />}
+            title={`A new sample is needed${b.recollection.people.length ? ` for ${b.recollection.people.join(', ')}` : ''}`}
+            body={`${b.recollection.reason ? `${b.recollection.reason}. ` : ''}New collection: ${b.recollection.when}. There’s no extra charge.`}
+          />
+        )}
+        {LIVE && b.missed && !cancelled && !b.recollection && (
+          <Banner
+            tone="caution"
+            icon={<AlertTriangle className="h-[16px] w-[16px]" strokeWidth={2.2} />}
+            title="The collection window was missed"
+            body={b.canReschedule ? 'Choose a new time and we’ll collect then.' : 'Our team will contact you to arrange a new time.'}
+            action={b.canReschedule ? 'Choose a new time' : undefined}
+            onAction={b.canReschedule ? () => setMoving(true) : undefined}
+          />
+        )}
+        {moving && <LabRescheduleSheet booking={b} onClose={() => setMoving(false)} />}
         {/* Hero: where the booking is now, with a labelled five-step tracker. */}
         <Div className="relative overflow-hidden rounded-card bg-gradient-to-br from-brand-600 to-brand-900 p-5 shadow-card">
           <Span className="pointer-events-none absolute -right-10 -top-12 h-[150px] w-[150px] rounded-full bg-white/10" />
@@ -1155,8 +1240,8 @@ export function DiagnosticTrackingScreen() {
           <Banner
             tone="caution"
             icon={<AlertTriangle className="h-[16px] w-[16px]" strokeWidth={2.2} />}
-            title="Fasting required from 9:00 PM tonight"
-            body="Water is permitted. Avoid tea, coffee and medication until the sample is drawn."
+            title={LIVE ? `Fast for ${test.fasting} before your collection` : 'Fasting required from 9:00 PM tonight'}
+            body={LIVE ? `Your collection is on ${b.date}, ${b.slot}. Water is permitted. Avoid tea, coffee and medication until the sample is drawn.` : 'Water is permitted. Avoid tea, coffee and medication until the sample is drawn.'}
           />
         )}
 
@@ -1176,7 +1261,7 @@ export function DiagnosticTrackingScreen() {
           {[
             { Icon: FlaskConical, label: (b.testNames?.length ?? 0) > 1 ? 'Tests' : 'Test', value: b.testNames?.length ? b.testNames.join(', ') : test.short },
             { Icon: Building2, label: 'Lab', value: b.labName ?? lab.name },
-            { Icon: MapPin, label: b.method === 'Lab Visit' ? 'Your address' : 'Collection address', value: b.address },
+            { Icon: MapPin, label: b.method === 'Lab Visit' ? 'Lab address' : 'Collection address', value: b.address },
           ].map((row) => (
             <Div key={row.label} className="flex-row items-start gap-3 border-b border-ink-100 py-3">
               <Span className="flex-col h-[34px] w-[34px] shrink-0 items-center justify-center rounded-[10px] bg-ink-50">
@@ -1193,11 +1278,11 @@ export function DiagnosticTrackingScreen() {
               {paidOnline ? <CreditCard className="h-[16px] w-[16px] text-ink-500" strokeWidth={2.1} /> : <Banknote className="h-[16px] w-[16px] text-ink-500" strokeWidth={2.1} />}
             </Span>
             <Div className="min-w-0 flex-1">
-              <P className="text-caption text-ink-400">{paidOnline ? 'Amount paid' : collected || finished ? 'Amount' : 'Pay at collection'}</P>
+              <P className="text-caption text-ink-400">{LIVE && b.paymentRequired ? 'To pay' : paidOnline ? 'Amount paid' : collected || finished ? 'Amount' : 'Pay at collection'}</P>
               <P className="mt-0.5 text-title-sm tabular-nums text-ink-900">{rupee(b.amount)}</P>
             </Div>
-            <Span className={`rounded-chip px-2.5 py-1 text-caption font-bold ${paidOnline ? 'bg-vital-50 text-vital-700' : 'bg-caution-50 text-caution-700'}`}>
-              {paidOnline ? 'Paid online' : 'Cash / UPI at door'}
+            <Span className={`rounded-chip px-2.5 py-1 text-caption font-bold ${paidOnline && !(LIVE && b.paymentRequired) ? 'bg-vital-50 text-vital-700' : 'bg-caution-50 text-caution-700'}`}>
+              {LIVE && b.paymentRequired ? 'Awaiting payment' : paidOnline ? (cancelled && LIVE ? 'Online' : 'Paid online') : 'Cash / UPI at door'}
             </Span>
           </Div>
           <P className="mt-3 text-caption tabular-nums text-ink-400">Booking ID {b.id}</P>
@@ -1214,6 +1299,12 @@ export function DiagnosticTrackingScreen() {
           <ChevronRight className="h-[17px] w-[17px] shrink-0 text-ink-300" strokeWidth={2.4} />
         </Btn>
 
+        {LIVE && b.canReschedule && !b.missed && !cancelled && (
+          <Button variant="secondary" onClick={() => setMoving(true)} icon={<CalendarDays className="h-[16px] w-[16px]" strokeWidth={2.2} />}>
+            Reschedule collection
+          </Button>
+        )}
+
         {canCancel && (
           <Button variant="tertiary" className="!text-critical-600" onClick={() => setConfirming(true)} icon={<XCircle className="h-[16px] w-[16px] text-critical-600" strokeWidth={2.2} />}>
             Cancel booking
@@ -1229,12 +1320,12 @@ export function DiagnosticTrackingScreen() {
           onClose={() => setConfirming(false)}
           body={
             LIVE
-              ? `${tech ? `${tech} is assigned for ${b.date}. ` : ''}${refund === null ? 'Checking what will be refunded…' : refund > 0 ? refundText(refund) : 'Nothing has been charged.'}`
-              : `${b.technician.name} is already assigned for ${b.date}. ${rupee(b.amount)} will be refunded to the original payment method within 3–5 working days.`
+              ? `${tech ? `${tech} is assigned for ${b.date}. ` : ''}${refund === null ? (quoteFailed ? 'We couldn’t check the refund just now. Anything you paid is refunded under the cancellation policy.' : 'Checking what will be refunded…') : refund > 0 ? refundText(refund) : 'Nothing has been charged.'}`
+              : `${b.technician.name} is already assigned for ${b.date}. ${rupee(b.amount)} will be refunded to the original payment method within ${REFUND_DAYS}.`
           }
           actions={
             <>
-              <Button variant="danger" onClick={cancelBooking}>
+              <Button variant="danger" loading={cancelling} onClick={cancelBooking}>
                 Yes, cancel booking
               </Button>
               <Button variant="tertiary" onClick={() => setConfirming(false)}>
@@ -1435,9 +1526,12 @@ function DemoLabReportScreen() {
         subtitle={report?.id ?? r.id}
         right={
           <>
-            <IconButton size={36} label="Share" onClick={share}>
-              <Share2 className="h-[16px] w-[16px] text-ink-700" strokeWidth={2.2} />
-            </IconButton>
+            {/* Demo only: there's no report sharing link on the server yet (Download gives the PDF). */}
+            {!LIVE && (
+              <IconButton size={36} label="Share" onClick={share}>
+                <Share2 className="h-[16px] w-[16px] text-ink-700" strokeWidth={2.2} />
+              </IconButton>
+            )}
             <IconButton size={36} label="Download" onClick={() => download(pdf.name)}>
               <Download className="h-[16px] w-[16px] text-ink-700" strokeWidth={2.2} />
             </IconButton>
@@ -1634,9 +1728,11 @@ export function LabReportsScreen() {
           subtitle={plural(labReports.length, 'report')}
           border={false}
           right={
-            <IconButton size={36} label="Share" onClick={() => showToast('Report list link copied')}>
-              <Share2 className="h-[16px] w-[16px] text-ink-700" strokeWidth={2.2} />
-            </IconButton>
+            LIVE ? undefined : (
+              <IconButton size={36} label="Share" onClick={() => showToast('Report list link copied')}>
+                <Share2 className="h-[16px] w-[16px] text-ink-700" strokeWidth={2.2} />
+              </IconButton>
+            )
           }
         />
         <Div className="px-5 pb-3">

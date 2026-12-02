@@ -1,4 +1,5 @@
 import React, { useState } from 'react'
+import { REFUND_DAYS } from '../../domain/pricing'
 import { useQuery } from '@tanstack/react-query'
 import { AlertTriangle } from '../primitives/icons'
 import { Button } from '../ui/Button'
@@ -30,15 +31,20 @@ export function CancelAppointmentModal({ appointment, onClose }: { appointment: 
   const paid = appointment.fee + appointment.platformFee - appointment.discount
   const refund = LIVE ? quote.data?.refundAmount ?? (quote.data ? 0 : null) : paid
   const body = !LIVE
-    ? `${rupee(paid)} will be refunded to the original payment method within 3–5 working days.`
-    : !quote.data
+    ? `${rupee(paid)} will be refunded to the original payment method within ${REFUND_DAYS}.`
+    : appointment.paymentRequired
+      ? 'Nothing has been paid for this slot, so nothing is charged. The time is released for others.'
+      : !quote.data
       ? quote.isError
         ? errorMessage(quote.error, 'We could not check the refund. You can still cancel.')
         : 'Checking what you’ll get back…'
-      : quote.data.free
-        ? `${rupee(refund ?? 0)} will be refunded to the original payment method within 3–5 working days.`
-        : `It’s past the free-cancellation time, so a ${rupee(quote.data.lateFee)} fee applies. ${rupee(refund ?? 0)} will be refunded within 3–5 working days.`
+      : !refund && quote.data.free
+        ? 'There’s nothing to refund for this appointment.'
+        : quote.data.free
+        ? `${rupee(refund ?? 0)} will be refunded to the original payment method within ${REFUND_DAYS}.`
+        : `It’s past the free-cancellation time, so a ${rupee(quote.data.lateFee)} fee applies. ${rupee(refund ?? 0)} will be refunded within ${REFUND_DAYS}.`
   const confirm = async () => {
+    if (busy) return
     setBusy(true)
     try {
       await useAppointments.getState().cancel(appointment.id)
@@ -47,7 +53,7 @@ export function CancelAppointmentModal({ appointment, onClose }: { appointment: 
       showToast(errorMessage(e, 'We could not cancel. Please try again.'), 'critical')
       return
     }
-    if (LIVE) void (require('../../services/live/sync') as typeof import('../../services/live/sync')).syncOne('payments')
+    if (LIVE) void (require('../../services/live/sync') as typeof import('../../services/live/sync')).syncOne('payments').catch(() => undefined)
     else usePayments.getState().markRefunded(appointment.bookingId)
     nav.navigate('st-cancelled', { replace: true })
   }

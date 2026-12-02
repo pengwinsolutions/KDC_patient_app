@@ -303,7 +303,9 @@ export function HomeScreen() {
               variant="hero"
               onClick={() => nav.navigate('appointment-detail', { params: { id: upcoming.id } })}
               onPrimary={() =>
-                upcoming.mode === 'clinic'
+                upcoming.paymentRequired
+                  ? nav.navigate('appointment-detail', { params: { id: upcoming.id } })
+                  : upcoming.mode === 'clinic'
                   ? showToast('Opening directions', 'info', upcoming.location)
                   : nav.navigate('waiting-room', { params: { id: upcoming.id } })
               }

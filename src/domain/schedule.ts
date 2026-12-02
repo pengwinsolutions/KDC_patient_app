@@ -27,9 +27,19 @@ export function istToday(now = Date.now()): CalendarDate {
 
 /**
  * "Today". Demo: the prototype's fixed date, which every seeded record is dated relative
- * to. Live: the real date in India, read when the app starts.
+ * to. Live: the real date in India, kept current by `refreshToday` (on return to the
+ * foreground and every minute), so "Today" labels and date strips move on at midnight.
  */
 export const MOCK_TODAY: CalendarDate = LIVE ? istToday() : { year: 2025, month: 9, day: 5 }
+
+/** Live: moves `MOCK_TODAY` on to the current date in India. True when the date changed. */
+export function refreshToday(now = Date.now()): boolean {
+  if (!LIVE) return false
+  const t = istToday(now)
+  if (t.year === MOCK_TODAY.year && t.month === MOCK_TODAY.month && t.day === MOCK_TODAY.day) return false
+  Object.assign(MOCK_TODAY, t)
+  return true
+}
 
 /** How far ahead a patient may book, counted in months from today. */
 export const BOOKING_MONTHS_AHEAD = 2

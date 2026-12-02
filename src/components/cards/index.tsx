@@ -180,7 +180,7 @@ export function AppointmentCard({
           <Span className="flex-row items-center gap-1.5 rounded-[7px] bg-white/15 px-2 py-[3px] text-micro font-semibold uppercase tracking-[.05em] text-white">
             <Span className={`h-[5px] w-[5px] rounded-full ${appointment.status === 'in-progress' ? 'bg-caution-500' : 'bg-vital-500'}`} />
             {/* A consultation the doctor has started reads "In progress", not "Upcoming" hours later. */}
-            {appointment.status === 'in-progress' ? 'In progress' : 'Upcoming'}
+            {appointment.status === 'in-progress' ? 'In progress' : appointment.paymentRequired ? 'Awaiting payment' : 'Upcoming'}
           </Span>
           <Span className="text-caption text-white/55">{appointment.bookingId}</Span>
           <Span className="ml-auto flex-row items-center gap-1 text-caption font-semibold text-white/85">
@@ -218,7 +218,7 @@ export function AppointmentCard({
             onPress={onPrimary}
             className="tap h-[44px] flex-[1.35] rounded-ctl bg-white text-body font-bold text-brand-700"
           >
-            {appointment.mode === 'clinic' ? 'Get directions' : appointment.callLive ? 'Rejoin call' : 'Join waiting room'}
+            {appointment.paymentRequired ? 'Complete payment' : appointment.mode === 'clinic' ? 'Get directions' : appointment.callLive ? 'Rejoin call' : 'Join waiting room'}
           </Btn>
         </Div>
       </Div>
@@ -228,8 +228,8 @@ export function AppointmentCard({
   return (
     <Card onClick={onClick} elevation="tile" className="p-4">
       <Div className="flex-row items-center justify-between gap-3">
-        <StatusBadge tone={statusTone as any} dot>
-          {appointment.status === 'in-progress' ? 'In progress' : appointment.status}
+        <StatusBadge tone={(appointment.paymentRequired ? 'caution' : statusTone) as any} dot>
+          {appointment.paymentRequired ? 'Awaiting payment' : appointment.status === 'in-progress' ? 'In progress' : appointment.status}
         </StatusBadge>
         <Span className="text-caption tabular-nums text-ink-400">{appointment.bookingId}</Span>
       </Div>

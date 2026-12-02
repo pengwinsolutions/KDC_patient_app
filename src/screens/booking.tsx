@@ -45,7 +45,7 @@ import { formatAddress, useAddresses } from '../store/addresses'
 import { showToast } from '../store/toast'
 import { useCheckout, type PaymentIntent } from '../flows/payment'
 import { usePricing } from '../hooks/usePricing'
-import { labTestPrice, PLATFORM_FEE } from '../domain/pricing'
+import { PLATFORM_FEE } from '../domain/pricing'
 import {
   buildMonth,
   cancellationDeadline,
@@ -65,8 +65,9 @@ import {
 } from '../domain/schedule'
 import { LIVE } from '../services/config'
 import { modeOn, useAppConfig, useFeature, useOnlinePayments } from '../store/appConfig'
-import { useConsultPrice, useEarliestSlots, useMonthAvailability, useSlots } from '../hooks/useCare'
+import { useConsultPrice, useConsultPriceQuery, useEarliestSlots, useMonthAvailability, useSlots } from '../hooks/useCare'
 import { careRules, groupSlots } from '../services/live/doctors'
+import { labBookingPrice } from '../domain/labPrice'
 import { selfMemberId } from '../services/live/me'
 import { errorMessage } from '../services/errors'
 import { useProfile } from '../store/profile'
@@ -333,11 +334,15 @@ export function SlotScreen() {
   const rescheduling = booking.reschedulingId
   const noSlots = LIVE && liveSlots.isSuccess && !liveSlots.data.some((x) => x.available)
 
+  // One reschedule per tap: a second call would use up another of the patient's allowed reschedules.
+  const [moving, setMoving] = React.useState(false)
   const moveAppointment = async () => {
-    if (!rescheduling || !booking.time) return
+    if (!rescheduling || !booking.time || moving) return
+    setMoving(true)
     try {
       await useAppointments.getState().reschedule(rescheduling, booking.date, booking.time)
     } catch (e) {
+      setMoving(false)
       setConfirmingMove(false)
       showToast(errorMessage(e, 'We could not reschedule. Please try again.'), 'critical')
       void liveSlots.refetch()
@@ -407,7 +412,7 @@ export function SlotScreen() {
           body={`It will move to ${formatLong(booking.date)} at ${booking.time}. There is no extra charge.`}
           actions={
             <>
-              <Button onClick={moveAppointment}>Yes, reschedule</Button>
+              <Button loading={moving} onClick={moveAppointment}>Yes, reschedule</Button>
               <Button variant="tertiary" onClick={() => setConfirmingMove(false)}>
                 Keep current time
               </Button>
@@ -729,11 +734,6 @@ function SummaryRow({
 
 /* ====================================================== 18 — Payment ====== */
 
-/** Lab price of a test; a walk-in saves ₹50 over home collection. */
-function diagnosticPrice(testPrice: number, labPrice: number, method: 'Home Collection' | 'Lab Visit') {
-  return labTestPrice(testPrice, labPrice) - (method === 'Lab Visit' ? 50 : 0)
-}
-
 export function PaymentScreen() {
   const nav = useNav()
   const d = useSelectedDoctor()
@@ -764,11 +764,17 @@ export function PaymentScreen() {
   const lab = getLab(draft.labId)
   /* Discountable amount, then the platform fee which the membership does not
      touch — the same split Appointment summary uses, so the two agree. */
-  const base = diagnostics ? diagnosticPrice(test.price, lab.price, draft.method) : d.fees[booking.mode]
+  // Lab: the lab's own price (less the server's lab-visit discount); the home-collection fee is added after any member rate, as the server does.
+  const labPrice = labBookingPrice(test, lab, draft.method)
+  const base = diagnostics ? labPrice.base : d.fees[booking.mode]
   // Live: the server's platform fee (config/public rules), as the summary screen shows and the hold charges.
-  const platform = diagnostics ? 0 : platformFee()
+  const platform = diagnostics ? labPrice.homeFee : platformFee()
   // Live: the server's price for a consultation (free follow-up, member rate), as on the summary.
-  const server = useConsultPrice(diagnostics ? '' : d.id, booking.patientId, booking.mode, booking.date, booking.time)
+  const priceQuery = useConsultPriceQuery(diagnostics ? '' : d.id, booking.patientId, booking.mode, booking.date, booking.time)
+  const server = priceQuery.data ?? null
+  // Live: a consultation is paid at the server's price only; until it's known (or if it failed), Pay waits.
+  const priceUnknown = LIVE && !diagnostics && !server && priceQuery.fetchStatus !== 'idle'
+  const priceFailed = LIVE && !diagnostics && !server && priceQuery.isError
   const estimate = pricing.bill(base, area, platform)
   const bill = server ? { ...estimate, discount: server.memberDiscount, total: server.total } : estimate
   const saved = server ? base + platform - server.total : bill.discount
@@ -862,7 +868,7 @@ export function PaymentScreen() {
         {/* The bill, so the member rate is arithmetic the patient can check. */}
         <Card elevation="tile">
           <KeyValue label={diagnostics ? 'Test price' : 'Consultation fee'} value={freeFollowUp ? 'Free follow-up' : rupee(server ? server.fee : base)} tone={freeFollowUp ? 'success' : 'default'} />
-          {(server ? server.platformFee : platform) > 0 && <KeyValue label="Platform fee" value={rupee(server ? server.platformFee : platform)} />}
+          {(server ? server.platformFee : platform) > 0 && <KeyValue label={diagnostics ? 'Home collection' : 'Platform fee'} value={rupee(server ? server.platformFee : platform)} />}
           {server ? (
             server.memberDiscount > 0 && <KeyValue label={server.discountLabel ?? 'KDC+ Plus'} value={`− ${rupee(server.memberDiscount)}`} tone="success" />
           ) : (
@@ -993,7 +999,12 @@ export function PaymentScreen() {
       </Div>
 
       <StickyBar>
-        <Button onClick={pay} icon={<Lock className="h-[16px] w-[16px]" strokeWidth={2.4} />}>
+        {priceFailed && (
+          <Btn onPress={() => void priceQuery.refetch()} className="tap mb-2.5 flex-row items-center justify-center gap-1.5">
+            <P className="text-center text-body-sm text-critical-700">We couldn’t confirm the price. <Span className="font-bold">Try again</Span></P>
+          </Btn>
+        )}
+        <Button disabled={priceUnknown || priceFailed} loading={priceUnknown && !priceFailed} onClick={pay} icon={<Lock className="h-[16px] w-[16px]" strokeWidth={2.4} />}>
           {freeFollowUp ? 'Confirm free follow-up' : LIVE_PAYMENT && atCollection ? 'Confirm booking' : `Pay ${rupee(total)}`}
         </Button>
       </StickyBar>

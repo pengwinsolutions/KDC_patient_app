@@ -1,4 +1,5 @@
 import { Btn, Div, P, Span } from '../components/primitives/index'
+import { REFUND_DAYS } from '../domain/pricing'
 import React from 'react'
 import { Linking } from 'react-native'
 import { User, Users, HeartPulse, CalendarDays, FileText, FlaskConical, CreditCard, MapPin, Bell, ShieldCheck, LifeBuoy, Settings as SettingsIcon, ChevronRight, Sparkles, Pencil, LogOut, Lock, FileCheck, MessageSquare, Phone, Plus, Droplet, Trash2, Download } from '../components/primitives/icons'
@@ -39,6 +40,7 @@ import { createTicket, loadTicketCategories } from '../services/live/support'
 import { filePaths, openFileOrToast } from '../flows/files'
 import { useAppConfig, useFeature } from '../store/appConfig'
 import { api } from '../services/live/http'
+import { DataSharingSheet, DevicesSheet } from '../components/forms/PrivacySheets'
 import { useRecords } from '../store/records'
 import { orderPrescription } from '../flows/prescriptions'
 import { pickPhoto } from '../flows/photo'
@@ -437,7 +439,7 @@ export function PaymentsScreen() {
         {LIVE && visible.length === 0 && <P className="px-1 py-6 text-center text-body-sm text-ink-400">No payments yet</P>}
 
         <P className="mt-4 px-1 text-caption leading-[17px] text-ink-400">
-          Refunds are credited to the original payment method within 3–5 working days. Invoices are available for every
+          Refunds are credited to the original payment method within {REFUND_DAYS}. Invoices are available for every
           paid transaction.
         </P>
       </Div>
@@ -668,6 +670,7 @@ export function SettingsScreen() {
   const settings = useSettings()
   const [confirm, setConfirm] = React.useState<'logout' | 'delete' | null>(null)
   const [deleting, setDeleting] = React.useState(false)
+  const [sheet, setSheet] = React.useState<'sharing' | 'devices' | null>(null)
   const devices = useQuery({
     queryKey: ['sessions'],
     queryFn: () => api.get<{ id: number; platform: string | null; current: boolean }[]>('me/sessions'),
@@ -740,22 +743,14 @@ export function SettingsScreen() {
             <ListRow
               icon={<Lock className="h-[16px] w-[16px]" strokeWidth={2.1} />}
               title="Manage data sharing"
-              subtitle="Which doctors can see your records"
-              onClick={() =>
-                LIVE
-                  ? showToast(
-                      activeGrants.length ? `${activeGrants.length} doctor${activeGrants.length === 1 ? '' : 's'} can see your records` : 'No doctor currently has access',
-                      'info',
-                      activeGrants.map((g) => g.doctor.name).join(', ') || undefined,
-                    )
-                  : showToast('No doctor currently has access', 'info')
-              }
+              subtitle={LIVE ? (activeGrants.length ? `${activeGrants.length} doctor${activeGrants.length === 1 ? '' : 's'} can see your records` : 'No doctor currently has access') : 'Which doctors can see your records'}
+              onClick={() => (LIVE ? setSheet('sharing') : showToast('No doctor currently has access', 'info'))}
             />
             <ListRow
               icon={<ShieldCheck className="h-[16px] w-[16px]" strokeWidth={2.1} />}
               title="Signed-in devices"
               subtitle={LIVE ? `${sessionCount} active session${sessionCount === 1 ? '' : 's'}` : '2 active devices'}
-              onClick={() => (LIVE ? showToast(`Signed in on ${sessionCount} device${sessionCount === 1 ? '' : 's'}`, 'info', 'Log out to end this one') : showToast('iPhone 16 Pro and this device', 'info'))}
+              onClick={() => (LIVE ? setSheet('devices') : showToast('iPhone 16 Pro and this device', 'info'))}
             />
             <ListRow
               icon={<Download className="h-[16px] w-[16px]" strokeWidth={2.1} />}
@@ -849,6 +844,8 @@ export function SettingsScreen() {
           }}
         />
       )}
+      {LIVE && sheet === 'sharing' && <DataSharingSheet memberId={patient.id} onClose={() => { setSheet(null); void access.refetch() }} />}
+      {LIVE && sheet === 'devices' && <DevicesSheet onClose={() => { setSheet(null); void devices.refetch() }} />}
     </Screen>
   )
 }

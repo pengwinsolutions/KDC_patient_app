@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { services } from '../services'
 import type { DoctorQuery } from '../domain/doctorSearch'
@@ -5,6 +6,19 @@ import type { MedicineQuery, TestQuery } from '../domain/catalogue'
 import { LIVE } from '../services/config'
 import { loadMedicine, searchMedicines as liveSearchMedicines } from '../services/live/pharmacy'
 import { loadLabSlots, loadLabsFor, loadTest, searchTests as liveSearchTests } from '../services/live/diagnostics'
+
+export const SEARCH_DEBOUNCE_MS = 300
+
+/** `value`, once it has stopped changing for `ms` (live only; demo searches are local and instant). */
+export function useDebounced<T>(value: T, ms = SEARCH_DEBOUNCE_MS): T {
+  const [settled, setSettled] = useState(value)
+  useEffect(() => {
+    if (!LIVE) return setSettled(value)
+    const t = setTimeout(() => setSettled(value), ms)
+    return () => clearTimeout(t)
+  }, [value, ms])
+  return LIVE ? settled : value
+}
 
 /** Demo: the bundled directory. Live: GET /public/doctors (results merge into the catalogue). */
 export const useDoctorSearch = (query: DoctorQuery, enabled = true) =>
@@ -18,26 +32,36 @@ export const useDoctorSearch = (query: DoctorQuery, enabled = true) =>
     enabled,
   })
 
-export const useMedicineSearch = (query: MedicineQuery) =>
-  useQuery({
-    queryKey: ['medicines', query],
-    queryFn: () => (LIVE ? liveSearchMedicines(query) : services.pharmacy.searchMedicines(query)),
+/** Typing settles for SEARCH_DEBOUNCE_MS before a search runs (one request per pause, not per key). */
+export const useMedicineSearch = (query: MedicineQuery) => {
+  const text = useDebounced(query.text)
+  const q = { ...query, text }
+  return useQuery({
+    queryKey: ['medicines', q],
+    queryFn: () => (LIVE ? liveSearchMedicines(q) : services.pharmacy.searchMedicines(q)),
     placeholderData: keepPreviousData,
   })
+}
 
-export const useTestSearch = (query: TestQuery) =>
-  useQuery({
-    queryKey: ['tests', query],
-    queryFn: () => (LIVE ? liveSearchTests(query) : services.diagnostics.searchTests(query)),
+export const useTestSearch = (query: TestQuery) => {
+  const text = useDebounced(query.text)
+  const q = { ...query, text }
+  return useQuery({
+    queryKey: ['tests', q],
+    queryFn: () => (LIVE ? liveSearchTests(q) : services.diagnostics.searchTests(q)),
     placeholderData: keepPreviousData,
   })
+}
 
-export const useHelpSearch = (text: string) =>
-  useQuery({
-    queryKey: ['help', text],
-    queryFn: () => services.help.search(text),
+/** Demo: the bundled articles. Live: the FAQs an admin publishes (GET /public/faqs, /public/faq-topics). */
+export const useHelpSearch = (text: string) => {
+  const q = useDebounced(text)
+  return useQuery({
+    queryKey: ['help', q],
+    queryFn: () => (LIVE ? (require('../services/live/help') as typeof import('../services/live/help')).searchHelp(q) : services.help.search(q)),
     placeholderData: keepPreviousData,
   })
+}
 
 /* ---------------------------------------------- Live catalogue details (pharmacy, diagnostics) */
 

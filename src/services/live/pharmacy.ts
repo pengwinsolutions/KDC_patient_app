@@ -8,7 +8,7 @@ import type { Medicine, MedicineDetail, PharmacyCategory, PharmacyOrder } from '
 import type { MedicineFilter, MedicineQuery } from '../../domain/catalogue'
 import { SCENE } from '../../mock-data/media'
 import { mergeCatalog, useCatalog } from '../../store/catalog'
-import { api, qs } from './http'
+import { allRows, api } from './http'
 import { atToDay, atToTime, num } from './map'
 import { rememberDelivered } from './returns'
 
@@ -74,10 +74,8 @@ const categorySlug = (name?: string) =>
   name ? useCatalog.getState().pharmacyCategories.find((c) => c.name === name || c.id === name)?.id ?? name : undefined
 
 export async function searchMedicines(q: MedicineQuery): Promise<Medicine[]> {
-  const page = await api.pub<Page<ApiMedicine>>(
-    `public/medicines${qs({ q: q.text.trim(), category: categorySlug(q.category), filter: FILTER[q.filter], limit: 50 })}`,
-  )
-  const list = page.rows.map(toMedicine)
+  const rows = await allRows((p) => api.pub<Page<ApiMedicine>>(p), 'public/medicines', { q: q.text.trim().slice(0, 100), category: categorySlug(q.category), filter: FILTER[q.filter] }, { maxPages: 6 })
+  const list = rows.map(toMedicine)
   mergeCatalog('medicines', list)
   return list
 }
@@ -225,9 +223,9 @@ export function toPharmacyOrder(o: ApiPharmacyOrder): PharmacyOrder {
 }
 
 export async function listPharmacyOrders(): Promise<PharmacyOrder[]> {
-  const page = await api.get<Page<ApiPharmacyOrder>>('patient/pharmacy/orders?scope=all&limit=50')
-  rememberDelivered(page.rows)
-  return page.rows.map(toPharmacyOrder)
+  const rows = await allRows((p) => api.get<Page<ApiPharmacyOrder>>(p), 'patient/pharmacy/orders', { scope: 'all' })
+  rememberDelivered(rows)
+  return rows.map(toPharmacyOrder)
 }
 
 export async function loadPharmacyOrder(code: string): Promise<PharmacyOrder> {

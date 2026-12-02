@@ -112,8 +112,10 @@ function LiveWaitingRoom() {
   const s = session.data
   /* No call yet (calls weren't available when the patient joined, or the token ran out): ask again
      every 15 s and whenever the doctor starts, so the call connects by itself once it's possible. */
+  // Over (ended, completed, cancelled or missed): no more joining.
+  const over = isClosed(s) || s?.state === 'ended' || s?.appointmentStatus === 'completed'
   React.useEffect(() => {
-    if (!appointmentId || media || joinFailed) return
+    if (!appointmentId || media || joinFailed || over) return
     const t = setInterval(() => {
       joinSession(appointmentId)
         .then((r) => {
@@ -126,7 +128,7 @@ function LiveWaitingRoom() {
         .catch(() => undefined)
     }, 15_000)
     return () => clearInterval(t)
-  }, [appointmentId, media, joinFailed])
+  }, [appointmentId, media, joinFailed, over])
   React.useEffect(() => {
     // The doctor just started: fetch the call details at once rather than waiting for the next tick.
     if (appointmentId && !media && (s?.state === 'live' || s?.doctorJoined)) {

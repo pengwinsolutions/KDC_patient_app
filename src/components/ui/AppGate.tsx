@@ -8,16 +8,25 @@ import { LIVE } from '../../services/config';
 import { APP_VERSION } from '../../services/version';
 import { loadPublicConfig } from '../../services/live/publicConfig';
 import { isOutdated, useAppConfig } from '../../store/appConfig';
+import { refreshToday } from '../../domain/schedule';
 
 /** Loads the public config on launch and whenever the app comes back to the foreground (live builds). */
 function usePublicConfig() {
   React.useEffect(() => {
     if (!LIVE) return;
     // A failure keeps the defaults (or the last config): never block the app because this call failed.
-    const load = () => void loadPublicConfig().catch(() => undefined);
+    const load = () => {
+      refreshToday();
+      void loadPublicConfig().catch(() => undefined);
+    };
     load();
     const sub = AppState.addEventListener('change', (s) => s === 'active' && load());
-    return () => sub.remove();
+    // Past midnight with the app open: "today" moves on too.
+    const tick = setInterval(() => refreshToday(), 60_000);
+    return () => {
+      sub.remove();
+      clearInterval(tick);
+    };
   }, []);
 }
 

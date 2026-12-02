@@ -26,6 +26,22 @@ const seed = LIVE
   ? { pharmacy: [] as PharmacyOrder[], diagnostics: [] as DiagnosticOrder[], lastDiagnosticId: null }
   : { pharmacy: pharmacyOrders, diagnostics: diagnosticOrders, lastDiagnosticId: null }
 
+const filled = (t?: string[]) => (t ?? []).filter(Boolean).length
+
+/** The incoming list, with each order's tracking detail kept from before when the list row lacks it. */
+export function keepTracking(before: PharmacyOrder[], incoming: PharmacyOrder[]): PharmacyOrder[] {
+  return incoming.map((o) => {
+    const was = before.find((x) => x.id === o.id)
+    if (!was) return o
+    return {
+      ...o,
+      deliveryAttempts: o.deliveryAttempts ?? was.deliveryAttempts,
+      // A list row only knows when it was placed; the tracked order knows each step's time.
+      stageTimes: filled(was.stageTimes) > filled(o.stageTimes) ? was.stageTimes : o.stageTimes,
+    }
+  })
+}
+
 const upsert = <T extends { id: string }>(list: T[], item: T) =>
   list.some((x) => x.id === item.id) ? list.map((x) => (x.id === item.id ? item : x)) : [item, ...list]
 
@@ -35,7 +51,8 @@ export const useOrders = create<OrdersState>()(
       ...seed,
       addPharmacy: (order) => set((s) => ({ pharmacy: [order, ...s.pharmacy] })),
       addDiagnostic: (order) => set((s) => ({ diagnostics: [order, ...s.diagnostics], lastDiagnosticId: order.id })),
-      setAll: (pharmacy, diagnostics) => set({ pharmacy, diagnostics }),
+      // A list row has no tracking detail (step times, delivery attempts): keep what an open tracking screen loaded.
+      setAll: (pharmacy, diagnostics) => set((s) => ({ pharmacy: keepTracking(s.pharmacy, pharmacy), diagnostics })),
       upsertPharmacy: (order) => set((s) => ({ pharmacy: upsert(s.pharmacy, order) })),
       upsertDiagnostic: (order) => set((s) => ({ diagnostics: upsert(s.diagnostics, order), lastDiagnosticId: order.id })),
       cancelDiagnostic: async (id) => {

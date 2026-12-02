@@ -28,6 +28,7 @@ import { cancellationDeadline, consultMinutes } from '../domain/schedule'
 import type { Appointment } from '../types'
 import { LIVE } from '../services/config'
 import { careRules } from '../services/live/doctors'
+import { PayNowCard } from '../components/ui/PayNowCard'
 import { useCall } from '../store/call'
 import { syncOne } from '../services/live/sync'
 
@@ -81,7 +82,9 @@ export function AppointmentListScreen() {
   useLiveAppointmentsRefresh()
   const open = (a: Appointment) => nav.navigate('appointment-detail', { params: { id: a.id } })
   const join = (a: Appointment) =>
-    a.mode === 'clinic'
+    a.paymentRequired
+      ? open(a)
+      : a.mode === 'clinic'
       ? showToast('Opening directions', 'info', a.location)
       : nav.navigate('waiting-room', { params: { id: a.id } })
 
@@ -180,6 +183,7 @@ export function AppointmentListScreen() {
 
 function statusHeadline(a: Appointment): string {
   if (a.status === 'cancelled') return 'Appointment cancelled'
+  if (a.paymentRequired) return 'Waiting for payment'
   if (a.status === 'completed') return 'Consultation completed'
   if (!LIVE) return a.id === 'a1' ? 'Starting in 28 minutes' : 'Scheduled'
   if (a.status === 'in-progress') return 'In progress'
@@ -251,6 +255,9 @@ export function AppointmentDetailScreen() {
           </Div>
         </Div>
 
+        {/* Live: a slot still held for payment: pay it, or cancel below to release it. */}
+        {LIVE && a.paymentRequired && <PayNowCard code={a.id} amount={total} holdExpiresAt={a.holdExpiresAt} what="appointment" />}
+
         {/* Doctor */}
         <Card elevation="tile" padded={false}>
           <Btn
@@ -321,7 +328,7 @@ export function AppointmentDetailScreen() {
             <KeyValue label={a.discountLabel ?? 'Discount'} value={`− ${rupee(a.discount)}`} tone="success" />
           )}
           <Divider className="my-2.5" />
-          <KeyValue label="Total paid" value={rupee(total)} strong />
+          <KeyValue label={a.paymentRequired ? 'Total to pay' : 'Total paid'} value={rupee(total)} strong />
           {LIVE && a.refundAmount !== undefined && a.status === 'cancelled' && (
             <KeyValue label="Refunded" value={rupee(a.refundAmount)} tone="success" />
           )}

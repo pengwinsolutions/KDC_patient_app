@@ -6,7 +6,7 @@ import { create } from 'zustand'
 import type { PatientReport } from '../../types'
 import { istParts, MONTH_NAMES } from '../../domain/schedule'
 import { useCatalog } from '../../store/catalog'
-import { api } from './http'
+import { allRows, api } from './http'
 import { atToDay } from './map'
 
 /** "October 2026", the month heading a report is listed under. */
@@ -56,8 +56,7 @@ export function toReport(r: ApiReport): PatientReport {
 }
 
 export async function loadReports(): Promise<PatientReport[]> {
-  const page = await api.get<{ rows: ApiReport[] }>('patient/reports?limit=50')
-  const labReports = page.rows.map(toReport)
+  const labReports = (await allRows((p) => api.get<{ rows: ApiReport[]; total?: number }>(p), 'patient/reports')).map(toReport)
   useCatalog.setState({ labReports })
   return labReports
 }

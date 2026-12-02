@@ -42,6 +42,7 @@ import { useCheckout, runPayment, checkLatePayment } from '../flows/payment'
 import { CASH_ON_DELIVERY, usePayments } from '../store/payments'
 import { cashAllowed } from '../store/appConfig'
 import { LIVE } from '../services/config'
+import { REFUND_DAYS } from '../domain/pricing'
 import { finishConsultation } from '../flows/consultation'
 import { CancelAppointmentModal } from '../components/forms/AppointmentDialogs'
 import { MOCK_TODAY } from '../domain/schedule'
@@ -319,8 +320,9 @@ export function PaymentFailedScreen() {
   const changeMethod = () => (intent ? nav.back() : nav.navigate('payment'))
   // Live: say what actually happened; the slot note only while the server still holds it.
   // Nothing was placed and retrying the same choice fails the same way: go back and choose again.
-  const chooseAgain = Boolean(failure?.refunded || failure?.notServiceable || failure?.slotGone)
-  const liveTitle = failure?.notServiceable ? 'We don’t deliver there yet' : failure?.slotGone ? 'Choose another delivery window' : failure?.cancelled ? 'Payment cancelled' : failure?.refunded ? 'Payment refunded' : failure?.pending ? 'Waiting for your bank' : 'Payment didn’t go through'
+  const chooseAgain = Boolean(failure?.refunded || failure?.notServiceable || failure?.slotGone || failure?.notPlaced)
+  const notPlacedTitle = intent?.kind === 'pharmacy' ? 'We couldn’t place this order' : intent?.kind === 'diagnostic' ? 'We couldn’t book this test' : intent?.kind === 'consultation' ? 'We couldn’t book this slot' : 'We couldn’t start this'
+  const liveTitle = failure?.notServiceable ? 'We don’t deliver there yet' : failure?.slotGone ? 'Choose another delivery window' : failure?.notPlaced ? notPlacedTitle : failure?.cancelled ? 'Payment cancelled' : failure?.refunded ? 'Payment refunded' : failure?.pending ? 'Waiting for your bank' : 'Payment didn’t go through'
 
   // Live: while the server still holds the purchase, keep checking quietly. A UPI or bank
   // confirmation that arrives after the app stopped waiting moves straight on to success,
@@ -334,6 +336,8 @@ export function PaymentFailedScreen() {
       const outcome = await checkLatePayment().catch(() => null)
       if (!alive) return
       if (outcome?.ok) return nav.finishTo(outcome.screen, outcome.params)
+      // Refunded after all: the screen now says so (lastFailure), and there's nothing more to wait for.
+      if (outcome) return
       if (++tries < 36) timer = setTimeout(tick, 5000)
     }
     let timer = setTimeout(tick, 3000)
@@ -355,7 +359,9 @@ export function PaymentFailedScreen() {
           title={LIVE ? liveTitle : 'Payment didn’t go through'}
           body={
             LIVE
-              ? failure?.reason ?? 'The payment didn’t go through. Nothing was charged.'
+              ? failure?.notPlaced
+                ? `${failure.reason} Nothing was charged.`
+                : failure?.reason ?? 'The payment didn’t go through. Nothing was charged.'
               : 'Your bank declined the transaction. No money has been deducted — if it shows as debited, it will be reversed within 48 hours.'
           }
         />
@@ -476,8 +482,8 @@ export function CancelledScreen() {
   const cancelled = useAppointments((s) => s.items.find((a) => a.id === s.lastCancelledId))
   const doctor = getDoctor(cancelled?.doctorId ?? useBooking.getState().doctorId)
   const when = cancelled ? cancelled.date.replace(/^(Today, |\w+, )/, '').replace(/ \d{4}$/, '') : '6 October'
-  /* Live: the server's refund (a late cancellation keeps a fee). */
-  const refund = cancelled ? (cancelled.refundAmount ?? cancelled.fee + cancelled.platformFee - cancelled.discount) : 799
+  /* Live: only the server's refund (a late cancellation keeps a fee; an unpaid hold or a free follow-up has nothing to refund). */
+  const refund = LIVE ? (cancelled?.refundAmount ?? 0) : cancelled ? (cancelled.refundAmount ?? cancelled.fee + cancelled.platformFee - cancelled.discount) : 799
   return (
     <Screen background="bg-white" padBottom={false}>
       <ScreenHeader title="Appointment" />
@@ -493,10 +499,16 @@ export function CancelledScreen() {
             <KeyValue label="Booking ID" value={cancelled?.bookingId ?? (LIVE ? '' : 'KDC2410A4821')} />
             <KeyValue label="Cancelled on" value={cancelled?.cancelledOn ?? (LIVE ? '' : '5 Oct 2025, 4:12 PM')} />
             <Divider className="my-2.5" />
-            <KeyValue label="Refund amount" value={rupee(refund)} strong tone="success" />
-            <P className="mt-2 text-caption text-ink-400">
-              Credited to {cancelled?.paidVia ?? (LIVE ? 'the original payment method' : 'UPI · aarav@okhdfcbank')} within 3–5 working days.
-            </P>
+            {refund > 0 ? (
+              <>
+                <KeyValue label="Refund amount" value={rupee(refund)} strong tone="success" />
+                <P className="mt-2 text-caption text-ink-400">
+                  Credited to {cancelled?.paidVia ?? (LIVE ? 'the original payment method' : 'UPI · aarav@okhdfcbank')} within {REFUND_DAYS}.
+                </P>
+              </>
+            ) : (
+              <KeyValue label="Refund" value="No refund due" strong />
+            )}
           </Card>
         </Div>
       </Div>

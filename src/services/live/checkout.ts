@@ -85,8 +85,14 @@ function sdkReason(e: unknown): string {
  * (checkout finished, which doesn't mean paid), or rejects with the error on onError (failed or
  * closed). The callback is registered only for this checkout and always removed afterwards.
  */
-function openCheckout(c: CheckoutFields): Promise<string> {
+/** Longest wait for checkout to report back. A UPI app that killed the activity may never call back; the server's view then decides. */
+export const CHECKOUT_TIMEOUT_MS = 10 * 60_000
+const CHECKOUT_TIMEOUT = 'checkout_timeout'
+
+function openCheckout(c: CheckoutFields, timeoutMs = CHECKOUT_TIMEOUT_MS): Promise<string> {
+  let timer: ReturnType<typeof setTimeout> | undefined
   return new Promise<string>((resolve, reject) => {
+    timer = setTimeout(() => reject({ code: CHECKOUT_TIMEOUT, message: 'The payment screen didn’t report back.' }), timeoutMs)
     CFPaymentGatewayService.removeCallback()
     CFPaymentGatewayService.setCallback({
       onVerify: (orderId: string) => resolve(orderId || c.orderId),
@@ -98,7 +104,10 @@ function openCheckout(c: CheckoutFields): Promise<string> {
     } catch (e) {
       reject({ code: 'checkout_failed', message: (e as Error)?.message || 'Couldn’t open the payment screen.' })
     }
-  }).finally(() => CFPaymentGatewayService.removeCallback())
+  }).finally(() => {
+    clearTimeout(timer)
+    CFPaymentGatewayService.removeCallback()
+  })
 }
 
 async function poll(code: string): Promise<PayResult> {
@@ -140,6 +149,8 @@ export async function payFor(purposeCode: string, idempotencyKey: string): Promi
   try {
     orderId = await openCheckout(c)
   } catch (e) {
+    // Checkout never reported back: the server knows whether it was paid (pending while the bank decides).
+    if (errCode(e) === CHECKOUT_TIMEOUT) return poll(payment.code)
     const outcome = sdkOutcome(e)
     if (outcome === 'cancelled') {
       // UPI apps often report "cancelled" when the patient comes back with Back after paying:

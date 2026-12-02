@@ -27,7 +27,7 @@ import {
   MetaChip,
   FilterChip,
 } from '../components/ui/Display'
-import { Banner, Modal, StateBlock } from '../components/ui/Feedback'
+import { Banner, Modal, Skeleton, StateBlock } from '../components/ui/Feedback'
 import { Loader } from '../components/ui/Loader'
 import { recordCounts } from '../mock-data/mock'
 import { useNav } from '../navigation/navigation'
@@ -159,8 +159,18 @@ export function RecordsScreen() {
         <Div className="pt-6">
           <SectionHeader title="Recently added" action="Timeline" onAction={() => nav.navigate('health-timeline')} className="pb-3" />
           <Div className="gap-2.5 px-5">
-            {LIVE ? (
-              recentEvents.length ? (
+            {LIVE && (recent.isError || counts.isError) && !recentEvents.length ? (
+              <StateBlock
+                compact
+                icon={<FolderOpen className="h-[26px] w-[26px]" strokeWidth={1.9} />}
+                title="Couldn’t load your records"
+                body="Check your connection and try again."
+                primary={<Button variant="secondary" onClick={() => { void recent.refetch(); void counts.refetch() }}>Try again</Button>}
+              />
+            ) : LIVE ? (
+              recent.isPending ? (
+                <Skeleton className="h-[72px] w-full" rounded={20} />
+              ) : recentEvents.length ? (
                 recentEvents.map((e) => {
                   const Icon = TL_ICON[e.type]
                   return (

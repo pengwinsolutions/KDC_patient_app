@@ -15,9 +15,13 @@ import { listPharmacyOrders, loadMedicineCatalog } from './pharmacy'
 import { clearReportDetails, loadReports } from './reports'
 import { registerDomain } from './sync'
 
+/** Both lists; one failing doesn't stop the other refreshing (the failed one keeps what it had, and the sync reports the error). */
 export async function loadOrders() {
-  const [pharmacy, diagnostics] = await Promise.all([listPharmacyOrders(), listLabBookings()])
-  useOrders.getState().setAll(pharmacy, diagnostics)
+  const [pharmacy, diagnostics] = await Promise.allSettled([listPharmacyOrders(), listLabBookings()])
+  const s = useOrders.getState()
+  s.setAll(pharmacy.status === 'fulfilled' ? pharmacy.value : s.pharmacy, diagnostics.status === 'fulfilled' ? diagnostics.value : s.diagnostics)
+  const failed = [pharmacy, diagnostics].find((r): r is PromiseRejectedResult => r.status === 'rejected')
+  if (failed) throw failed.reason
 }
 
 registerDomain({

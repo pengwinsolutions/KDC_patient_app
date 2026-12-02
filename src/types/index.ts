@@ -170,6 +170,10 @@ export interface Appointment {
   prescriptionPending?: boolean
   /** Live: the doctor started the consultation and the call is still running (the patient can rejoin). */
   callLive?: boolean
+  /** Live: a slot held for payment that hasn't been paid (pending_payment): Pay now or cancel. */
+  paymentRequired?: boolean
+  /** Live: when that hold lapses (ISO). */
+  holdExpiresAt?: string
 }
 
 /* ------------------------------------------------------------ Prescription */
@@ -417,6 +421,13 @@ export interface DiagnosticOrder {
   stageTimes?: string[]
   status: 'active' | 'cancelled'
   reportedWhen?: string
+  /** Live: the patient may move the collection to another window, and how many moves are left. */
+  canReschedule?: boolean
+  reschedulesLeft?: number
+  /** Live: the collection window passed without the collection starting. */
+  missed?: boolean
+  /** Live: a sample has to be collected again (who, why, and the new window). */
+  recollection?: { reason: string | null; people: string[]; when: string } | null
 }
 
 export type Order = PharmacyOrder | DiagnosticOrder

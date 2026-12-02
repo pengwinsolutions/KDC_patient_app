@@ -147,6 +147,8 @@ export function SearchInput({
         placeholder={placeholder}
         value={value}
         readOnly={readOnly || Boolean(onClick)}
+        // The server's search takes 100 characters at most.
+        maxLength={100}
         onChange={(e: any) => onChange?.(e.target.value)}
         onSubmitEditing={onSubmit}
         returnKeyType="search"

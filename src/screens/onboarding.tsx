@@ -309,7 +309,9 @@ export function LoginScreen() {
   const submit = handleSubmit(async ({ mobile }) => {
     const normalized = normalizeMobile(mobile)
     try {
-      await services.auth.requestOtp(normalized)
+      const sent = await services.auth.requestOtp(normalized)
+      // The code screen's Resend waits as long as the server says (it can be minutes after several codes).
+      sentWait = typeof sent?.resendAfterSeconds === 'number' ? sent.resendAfterSeconds : null
     } catch (e) {
       // Back from the code screen to the same number: the code already sent still works.
       const sameNumber = useSession.getState().pendingMobile === normalized
@@ -452,6 +454,8 @@ export function LoginScreen() {
 /* ========================================================= 07 — OTP ======= */
 
 const OTP_RESEND_SECONDS = 24
+/** The server's wait before another code, from the request the Login screen just made (null: the config default). */
+let sentWait: number | null = null
 
 /** "01:05" for 65 seconds (the server's resend wait can be up to 5 minutes). */
 export const clock = (seconds: number) =>
@@ -464,7 +468,8 @@ export function OtpScreen() {
   const otpLength = useAppConfig((s) => (LIVE ? s.otpLength : 6))
   const resendSeconds = useAppConfig((s) => (LIVE ? s.otpResendSeconds : OTP_RESEND_SECONDS))
   const schema = React.useMemo(() => otpSchemaFor(otpLength), [otpLength])
-  const { remaining, restart } = useCountdown(resendSeconds)
+  const { remaining, restart } = useCountdown(LIVE && sentWait !== null ? sentWait : resendSeconds)
+  const [resending, setResending] = React.useState(false)
   const [rejected, setRejected] = React.useState<string | null>(null)
   const { control, handleSubmit, setValue, formState, clearErrors } = useForm<OtpForm>({
     resolver: zodResolver(schema),
@@ -502,6 +507,8 @@ export function OtpScreen() {
   })
 
   const resend = async () => {
+    if (resending) return
+    setResending(true)
     setRejected(null)
     clearErrors()
     setValue('code', '')
@@ -511,6 +518,8 @@ export function OtpScreen() {
       showToast('A new code is on its way')
     } catch (e) {
       showToast(errorMessage(e, 'We could not send a new code. Please try again.'), 'critical')
+    } finally {
+      setResending(false)
     }
   }
 
@@ -566,7 +575,7 @@ export function OtpScreen() {
           <Btn
             onPress={resend}
             className={`text-body-sm font-bold ${remaining > 0 ? 'text-ink-300' : 'text-brand-600'}`}
-            disabled={remaining > 0}
+            disabled={remaining > 0 || resending}
           >
             Resend
           </Btn>

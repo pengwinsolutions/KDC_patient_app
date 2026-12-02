@@ -47,6 +47,16 @@ export function resetAction(id: string, params?: object) {
   });
 }
 
+/** The last push: a second push of the same screen this soon is a double tap, not a second visit. */
+let lastPush: { target: string; at: number } | null = null;
+const DOUBLE_TAP_MS = 800;
+/** True when this push should go ahead (and records it). Exported for tests. */
+export function allowPush(target: string, now = Date.now()): boolean {
+  if (lastPush && lastPush.target === target && now - lastPush.at < DOUBLE_TAP_MS) return false;
+  lastPush = { target, at: now };
+  return true;
+}
+
 /** The blueprint's navigation contract, running on React Navigation. */
 export function useNav(): NavState {
   const navigation = useNavigation<any>();
@@ -56,6 +66,8 @@ export function useNav(): NavState {
     (id, opts) => {
       const target = routes.aliases[id] ?? id;
       if (target === route.name) return;
+      // A double tap (Pay, Book, Confirm…) would push the same screen twice and run its work twice.
+      if (!opts?.replace && !routes.tabRoots.has(target) && !allowPush(target)) return;
       const params = { from: opts?.from, ...opts?.params };
       if (routes.tabRoots.has(target)) navigation.navigate(MAIN, { screen: target, params });
       else if (opts?.replace) navigation.dispatch(StackActions.replace(target, params));

@@ -107,13 +107,17 @@ export function usePrescriptionDocState(code: string | undefined) {
  * demo builds, or if it can't be fetched (the screens then fall back to their local estimate).
  */
 export function useConsultPrice(doctorCode: string, patientId: string, mode: ConsultMode, date: CalendarDate, time: string | null | undefined) {
+  return useConsultPriceQuery(doctorCode, patientId, mode, date, time).data ?? null
+}
+
+/** The same price query with its state, so Pay can wait for the server's figure (and offer a retry when it fails). */
+export function useConsultPriceQuery(doctorCode: string, patientId: string, mode: ConsultMode, date: CalendarDate, time: string | null | undefined) {
   const memberId = Number(patientId || selfMemberId || 0)
-  const q = useQuery({
+  return useQuery({
     queryKey: ['consult-price', doctorCode, memberId, mode, toIso(date), time],
     queryFn: () => priceAppointment({ doctorCode, memberId, mode, date, time: time! }),
     enabled: LIVE && Boolean(doctorCode) && Boolean(time) && memberId > 0,
     staleTime: 30_000,
     retry: 1,
   })
-  return q.data ?? null
 }

@@ -1065,6 +1065,12 @@ export function CheckoutScreen() {
       showToast(`We don’t deliver medicines to ${pin} yet`, 'critical', 'Choose another address or add a new one.')
       return false
     }
+    // The server's flags (sold out, not enough stock, needs a prescription) stop the order here, as on the Cart.
+    if (LIVE && quote?.flagged.length) {
+      showToast('Change or remove the flagged medicines first', 'caution', quote.flagged.map((f) => `${f.name}: ${f.problem}`).join(', '))
+      nav.navigate('cart')
+      return false
+    }
     if (LIVE && pin) {
       // Ask again just before placing (delivery areas change); the server has the last word.
       setChecking(true)
@@ -2047,6 +2053,19 @@ function OrderReturnsCard({ code, status, lines }: { code: string; status?: stri
   const [withdrawing, setWithdrawing] = React.useState<ReturnView | null>(null)
   const [busy, setBusy] = React.useState(false)
   const can = canRequestReturn(status, deliveredAt, now)
+  // The returns didn't load (the screen's own load failed): say so and offer a retry, rather than hiding the button.
+  const [returnsFailed, setReturnsFailed] = React.useState(false)
+  const retryReturns = () => {
+    setReturnsFailed(false)
+    loadOrderReturns(code).catch(() => setReturnsFailed(true))
+  }
+  React.useEffect(() => {
+    if (!LIVE || status !== 'delivered' || returns) return
+    const t = setTimeout(() => {
+      if (!useAfterSales.getState().returns[code]) loadOrderReturns(code).catch(() => setReturnsFailed(true))
+    }, 4000)
+    return () => clearTimeout(t)
+  }, [code, status, returns])
   const left = returnableQty(lines.map((l) => ({ name: l.name ?? getMedicine(l.medicineId).name, qty: l.qty })), returns ?? [])
   const any = left.some((n) => n > 0)
   if (status !== 'delivered' || (!can && !returns?.length)) return null
@@ -2069,6 +2088,11 @@ function OrderReturnsCard({ code, status, lines }: { code: string; status?: stri
       <P className="mt-0.5 text-body-sm leading-[19px] text-ink-500">
         {can ? (returns?.length ? 'Your returns on this order.' : 'Something wrong with a medicine? Tell us and the pharmacy will sort it out.') : 'The return window for this order has closed.'}
       </P>
+      {can && !returns && returnsFailed ? (
+        <Btn onPress={retryReturns} className="tap mt-3 self-start">
+          <P className="text-body-sm text-critical-700">We couldn’t load your returns. <Span className="font-bold">Try again</Span></P>
+        </Btn>
+      ) : null}
       {can && returns && any ? (
         <Div className="mt-3">
           <Button variant="secondary" size="md" icon={<Package className="h-[16px] w-[16px] text-brand-700" strokeWidth={2.2} />} onClick={() => setFlow(true)}>

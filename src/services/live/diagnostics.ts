@@ -10,7 +10,7 @@ import { collectionWindow, formatShortYear, from24h, fromIso, type CalendarDate,
 import { SCENE } from '../../mock-data/media'
 import { mergeCatalog, useCatalog } from '../../store/catalog'
 import { ServiceError } from '../errors'
-import { api, qs } from './http'
+import { allRows, api, qs } from './http'
 import { atToDay, atToTime, num } from './map'
 import { addressLine, type ApiAddressSnapshot } from './pharmacy'
 
@@ -74,9 +74,7 @@ const categorySlug = (name?: string) =>
   name ? useCatalog.getState().testCategories.find((c) => c.name === name || c.id === name)?.id ?? name : undefined
 
 export async function searchTests(q: TestQuery): Promise<LabTest[]> {
-  const page = await api.pub<Page<ApiLabTest>>(
-    `public/lab-tests${qs({ q: q.text.trim(), category: categorySlug(q.category), filter: FILTER[q.filter], limit: 50 })}`,
-  )
+  const page = { rows: await allRows((p) => api.pub<Page<ApiLabTest>>(p), 'public/lab-tests', { q: q.text.trim().slice(0, 100), category: categorySlug(q.category), filter: FILTER[q.filter] }, { maxPages: 6 }) }
   // The list omits descriptions; keep any already loaded from a test's page.
   const known = useCatalog.getState().labTests
   const list = page.rows.map((r) => {
@@ -171,7 +169,7 @@ export async function loadLabsFor(testCodes: string[], pincode?: string, city?: 
 
 /* ------------------------------------------------------------------- Slots */
 
-interface ApiLabSlot {
+export interface ApiLabSlot {
   time: string
   startsAt: string
   endsAt: string
@@ -229,6 +227,10 @@ export interface ApiLabBooking {
   /** Too many wrong codes at the door: operations issues a new one. */
   codeLocked?: boolean
   canCancel: boolean
+  canReschedule?: boolean
+  reschedulesLeft?: number
+  missed?: boolean
+  recollection?: { reason: string | null; people: { id: number; name: string; reason: string | null }[]; slot: { date: string; window: string } } | null
   cancellation: { reason?: string | null; at?: string | null } | null
   createdAt: string
   history?: { from: string | null; to: string; at: string }[]
@@ -291,12 +293,22 @@ export function toDiagnosticOrder(b: ApiLabBooking): DiagnosticOrder {
     paymentRequired: b.paymentRequired,
     holdExpiresAt: b.paymentRequired ? (b.holdExpiresAt ?? null) : null,
     paymentType: b.paymentType,
+    canReschedule: b.canReschedule ?? false,
+    reschedulesLeft: b.reschedulesLeft,
+    missed: b.missed ? true : undefined,
+    recollection: b.recollection
+      ? { reason: b.recollection.reason, people: b.recollection.people.map((p) => p.name), when: `${formatShortYear(fromIso(b.recollection.slot.date))}, ${b.recollection.slot.window}` }
+      : null,
   }
 }
 
+/** Moves a booking to another collection window (`slotStart`: the window's start, from the lab's slots). */
+export async function rescheduleLabBooking(code: string, slotStart: string): Promise<DiagnosticOrder> {
+  return toDiagnosticOrder(await api.post<ApiLabBooking>(`patient/diagnostics/bookings/${encodeURIComponent(code)}/reschedule`, { slotStart }))
+}
+
 export async function listLabBookings(): Promise<DiagnosticOrder[]> {
-  const page = await api.get<Page<ApiLabBooking>>('patient/diagnostics/bookings?scope=all&limit=50')
-  return page.rows.map(toDiagnosticOrder)
+  return (await allRows((p) => api.get<Page<ApiLabBooking>>(p), 'patient/diagnostics/bookings', { scope: 'all' })).map(toDiagnosticOrder)
 }
 
 export async function loadLabBooking(code: string): Promise<DiagnosticOrder> {

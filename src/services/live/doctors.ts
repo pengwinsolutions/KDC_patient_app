@@ -9,7 +9,7 @@ import { FEE_CEILING, FEE_FLOOR } from '../../domain/doctorSearch'
 import { formatShort, from24h, fromIso, MOCK_TODAY, sameDate, toIso, type CalendarDate, type Period, type SlotView } from '../../domain/schedule'
 import { mergeCatalog, useCatalog } from '../../store/catalog'
 import { API_CONFIG } from '../config'
-import { api, qs } from './http'
+import { allRows, api, qs } from './http'
 import { titleCase } from './map'
 
 /* ------------------------------------------------------------------ Rules */
@@ -27,10 +27,14 @@ export interface CareRules {
   pharmacyFreeDeliveryAbove: number
   /** Today's delivery windows close this many minutes before they start (time to pack and send). */
   pharmacyPackLeadMinutes: number
+  /** Taken off a lab visit (no collection trip); never more than the tests' price. */
+  labVisitDiscount: number
+  /** Added to a home collection (0: free). */
+  homeCollectionFee: number
 }
 
 /** The server's booking rules (GET /config/public?app=patient); the defaults until loaded. */
-export const careRules: CareRules = { platformFee: 49, freeCancelMinutes: 60, lateCancelFeePercent: 50, bookingHorizonDays: 60, waitingRoomOpensMinutes: 10, doctorLateRefundMinutes: 15, pharmacyDeliveryFee: 39, pharmacyFreeDeliveryAbove: 300, pharmacyPackLeadMinutes: 60 }
+export const careRules: CareRules = { platformFee: 49, freeCancelMinutes: 60, lateCancelFeePercent: 50, bookingHorizonDays: 60, waitingRoomOpensMinutes: 10, doctorLateRefundMinutes: 15, pharmacyDeliveryFee: 39, pharmacyFreeDeliveryAbove: 300, pharmacyPackLeadMinutes: 60, labVisitDiscount: 50, homeCollectionFee: 0 }
 
 /** Adopts the numeric rules from a /config/public body. */
 export function applyCareRules(rules?: Partial<Record<keyof CareRules, unknown>> | null) {
@@ -187,8 +191,10 @@ export async function searchDoctors(q: DoctorQuery): Promise<Doctor[]> {
       text = ''
     }
   }
-  const page = await api.pub<{ rows: DirectoryRow[] }>(
-    `public/doctors${qs({
+  const rows = await allRows(
+    (p) => api.pub<{ rows: DirectoryRow[]; total?: number }>(p),
+    'public/doctors',
+    {
       q: text,
       specialty,
       mode: f.mode ?? undefined,
@@ -200,13 +206,22 @@ export async function searchDoctors(q: DoctorQuery): Promise<Doctor[]> {
       languages: f.languages.length ? f.languages.join(',') : undefined,
       availability: f.availability === 'Available now' ? 'now' : f.availability === 'Today' ? 'today' : undefined,
       sort: SORT[q.sort],
-      limit: 50,
-    })}`,
+    },
+    { maxPages: 4 },
   )
-  const doctors = mergeRows(page.rows)
-  // "Tomorrow" and "Next 7 days" have no server filter: next-slot labels decide.
-  if (f.availability === 'Tomorrow') return doctors.filter((d) => d.availableToday || d.nextSlot.startsWith('Tomorrow'))
-  return doctors
+  // "Tomorrow" and "Next 7 days" have no server filter: each doctor's next open slot decides.
+  const within = f.availability === 'Tomorrow' ? [0, 1] : f.availability === 'Next 7 days' ? [0, 7] : null
+  return mergeRows(within ? rows.filter((r) => { const d = daysAhead(r.nextSlot?.startsAt); return d !== null && d >= within[0] && d <= within[1] }) : rows)
+}
+
+/** Whole days from today (IST) to an ISO time: 0 today, 1 tomorrow; null when there is none. */
+export function daysAhead(iso: string | null | undefined, now = Date.now()): number | null {
+  if (!iso) return null
+  const t = new Date(iso).getTime()
+  if (!Number.isFinite(t)) return null
+  const IST = 5.5 * 3_600_000
+  const day = (ms: number) => Math.floor((ms + IST) / 86_400_000)
+  return day(t) - day(now)
 }
 
 /** The first page of the directory, for the home and search screens. */

@@ -19,14 +19,14 @@ export function holdLeft(until: string | null | undefined, now: number): string 
 }
 
 /**
- * Live: an online order or lab booking the server is holding until it's paid (pending_payment).
+ * Live: an online order, lab booking or consultation slot the server is holding until it's paid (pending_payment).
  * "Complete payment" pays the same purchase; the countdown shows how long the hold lasts.
  */
-export function PayNowCard({ code, amount, holdExpiresAt, what }: { code: string; amount: number; holdExpiresAt?: string | null; what: 'order' | 'booking' }) {
+export function PayNowCard({ code, amount, holdExpiresAt, what }: { code: string; amount: number; holdExpiresAt?: string | null; what: 'order' | 'booking' | 'appointment' }) {
   const now = useNow(1000)
   const left = holdLeft(holdExpiresAt, now)
   const [paying, setPaying] = React.useState(false)
-  const sync = what === 'order' ? ['orders'] : ['orders', 'reports']
+  const sync = what === 'order' ? ['orders'] : what === 'appointment' ? ['appointments'] : ['orders', 'reports']
   const lapsed = Boolean(holdExpiresAt) && !left
   const reloaded = React.useRef(false)
   React.useEffect(() => {
@@ -41,7 +41,8 @@ export function PayNowCard({ code, amount, holdExpiresAt, what }: { code: string
     setPaying(true)
     try {
       const r = await payPending(code, sync)
-      if (r.ok) showToast('Payment received', 'success', what === 'order' ? 'Your order is placed' : 'Your booking is confirmed')
+      if (r.ok) (require('../../flows/payment') as typeof import('../../flows/payment')).settledElsewhere(code)
+      if (r.ok) showToast('Payment received', 'success', what === 'order' ? 'Your order is placed' : what === 'appointment' ? 'Your appointment is confirmed' : 'Your booking is confirmed')
       else showToast(r.reason, r.cancelled ? 'info' : r.pending ? 'caution' : 'critical')
     } finally {
       setPaying(false)

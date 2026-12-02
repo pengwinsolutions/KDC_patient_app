@@ -161,6 +161,25 @@ export async function request<T = unknown>(method: Method, path: string, body?: 
 }
 
 /** `?a=1&b=2` from the defined values (empty strings and nulls are left out). */
+/**
+ * Every row of a paged list (`{ rows, total }`), page by page (`limit` per page), up to `maxPages`
+ * pages, so a list never silently stops at the first page. `get` is api.get or api.pub.
+ */
+export async function allRows<T>(
+  get: (path: string) => Promise<{ rows: T[]; total?: number }>,
+  path: string,
+  params: Record<string, string | number | boolean | null | undefined> = {},
+  { limit = 50, maxPages = 10 }: { limit?: number; maxPages?: number } = {},
+): Promise<T[]> {
+  const rows: T[] = []
+  for (let page = 1; page <= maxPages; page++) {
+    const r = await get(`${path}${qs({ ...params, page, limit })}`)
+    rows.push(...r.rows)
+    if (r.rows.length < limit || (typeof r.total === 'number' && rows.length >= r.total)) break
+  }
+  return rows
+}
+
 export function qs(params: Record<string, string | number | boolean | null | undefined>): string {
   const parts = Object.entries(params)
     .filter(([, v]) => v !== undefined && v !== null && v !== '')

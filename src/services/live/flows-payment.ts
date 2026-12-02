@@ -10,7 +10,7 @@ import type { PaymentIntent, PaymentOutcome } from '../../flows/payment'
 import { CASH_ON_DELIVERY, usePayments } from '../../store/payments'
 import { cashAllowed } from '../../store/appConfig'
 import { ServiceError } from '../errors'
-import { paidLater, payFor } from './checkout'
+import { paidLater, payFor, REFUNDED } from './checkout'
 import type { Hold } from './holds'
 import { buyHold } from './membership'
 import { syncOne } from './sync'
@@ -95,10 +95,37 @@ const LAPSED = 'This booking’s hold has expired, so nothing was charged. Pleas
 export async function confirmIfPaid(inflight: Inflight | null, keep: (f: Inflight | null) => void): Promise<PaymentOutcome | null> {
   if (!inflight?.hold.online) return null
   const state = await paidLater(inflight.hold.purposeCode, inflight.idempotencyKey)
+  if (state === 'refunded') {
+    // Money was taken but the purchase couldn't complete: it's being refunded. Say so, and start over next time.
+    keep(null)
+    await syncOne('payments').catch(() => undefined)
+    return { ok: false, reason: REFUNDED, refunded: true }
+  }
   if (state !== 'paid') return null
   keep(null)
   await syncOne(...inflight.hold.sync, 'payments', 'membership').catch(() => undefined)
   return { ok: true, screen: inflight.hold.screen, params: inflight.hold.params }
+}
+
+/**
+ * The patient changed the purchase (address, slot, way of paying…) after a payment that didn't go
+ * through: the earlier hold is cancelled so it stops holding the slot or stock, doesn't count toward
+ * the server's limit of open holds, and can't be paid as well. Left alone if it was paid meanwhile
+ * (it is then a real purchase) and for a membership (the server reuses that hold). Best effort.
+ */
+export async function releaseHold(old: Inflight): Promise<void> {
+  if (!old.hold.online) return
+  const kind = (JSON.parse(old.key) as unknown[])[0]
+  if (kind === 'm') return
+  if ((await paidLater(old.hold.purposeCode, old.idempotencyKey).catch(() => null)) === 'paid') return
+  const reason = 'Changed before paying'
+  try {
+    if (kind === 'c') await (require('./appointments') as typeof import('./appointments')).cancelAppointment(old.hold.purposeCode, reason)
+    else if (kind === 'd') await (require('./diagnostics') as typeof import('./diagnostics')).cancelLabBooking(old.hold.purposeCode, reason)
+    else if (kind === 'p') await (require('./pharmacy') as typeof import('./pharmacy')).cancelPharmacyOrder(old.hold.purposeCode, reason)
+  } catch {
+    // Already lapsed or cancelled: nothing left to release. The server also releases unpaid holds itself.
+  }
 }
 
 /**
@@ -113,6 +140,10 @@ export async function runLivePayment(
   const online = intent.kind === 'membership' || intent.kind === 'consultation' ? true : paysOnline()
   const key = purchaseKey(intent, online)
   let current = inflight?.key === key ? inflight : null
+  if (inflight && !current) {
+    await releaseHold(inflight)
+    keep(null)
+  }
   try {
     if (!current) {
       const holdKey = holdKeyFor(key)
@@ -153,6 +184,8 @@ export async function runLivePayment(
     if (isNotServiceable(e)) return { ok: false, reason: e.message, notServiceable: true }
     // 422 on `slot`: the window started, or starts too soon to pack, while the patient was paying. Nothing was held.
     if (e instanceof ServiceError && e.code === 'invalid' && e.field === 'slot') return { ok: false, reason: e.message, slotGone: true }
+    // The purchase was never created (the server said why): nothing was charged, and it isn't a payment failure.
+    if (!current && e instanceof ServiceError && (e.code === 'invalid' || e.code === 'conflict')) return { ok: false, reason: e.message, notPlaced: true }
     return { ok: false, reason: e instanceof ServiceError ? e.message : 'The payment didn’t go through. Please try again.' }
   }
 }

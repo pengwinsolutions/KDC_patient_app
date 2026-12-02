@@ -6,7 +6,7 @@ import type { PaymentMethod, PaymentRecord } from '../../types'
 import { usePayments, type SpendSummary } from '../../store/payments'
 import { showToast } from '../../store/toast'
 import { errorMessage } from '../errors'
-import { api, qs } from './http'
+import { allRows, api, qs } from './http'
 import { atToDay, num } from './map'
 
 interface RecordView {
@@ -60,10 +60,10 @@ const toMethod = (m: MethodView): PaymentMethod => ({ id: String(m.id), kind: m.
 
 export async function loadPayments() {
   const [page, summary] = await Promise.all([
-    api.get<{ rows: RecordView[] }>('patient/payments?limit=50'),
+    allRows((p) => api.get<{ rows: RecordView[]; total?: number }>(p), 'patient/payments'),
     api.get<SpendSummary>('patient/payments/summary'),
   ])
-  usePayments.setState({ ledger: page.rows.map(toRecord), summary })
+  usePayments.setState({ ledger: page.map(toRecord), summary })
 }
 
 export async function loadMethods() {

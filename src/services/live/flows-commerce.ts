@@ -35,8 +35,11 @@ function cartPrescriptions(): { prescriptionCodes?: string[]; prescriptionFileId
     const code = attached.code ?? attached.label.split(' · ').at(-1)?.trim()
     return code ? { prescriptionCodes: [code] } : {}
   }
-  const upload = useUploads.getState().items.find((u) => u.id === attached.uploadId)
-  return upload?.fileId ? { prescriptionFileIds: [upload.fileId] } : {}
+  // Every finished upload goes with the order (a prescription often spans pages), the attached one first; the server takes 5.
+  const done = useUploads.getState().items.filter((u) => u.status === 'done' && u.fileId)
+  const first = done.find((u) => u.id === attached.uploadId)
+  const ids = [...(first ? [first] : []), ...done.filter((u) => u !== first)].map((u) => u.fileId!)
+  return ids.length ? { prescriptionFileIds: [...new Set(ids)].slice(0, 5) } : {}
 }
 
 /**

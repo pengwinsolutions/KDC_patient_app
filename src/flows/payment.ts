@@ -82,7 +82,7 @@ export const useCheckout = create<CheckoutState>((set) => ({
 
 export type PaymentOutcome =
   | { ok: true; screen: string; params?: Record<string, unknown> }
-  | { ok: false; reason: string; cancelled?: boolean; pending?: boolean; refunded?: boolean; /** The delivery pincode isn't served: nothing was charged; pick another address. */ notServiceable?: boolean; /** The delivery window closed before the order was placed: nothing was charged; pick another. */ slotGone?: boolean }
+  | { ok: false; reason: string; cancelled?: boolean; pending?: boolean; refunded?: boolean; /** The delivery pincode isn't served: nothing was charged; pick another address. */ notServiceable?: boolean; /** The delivery window closed before the order was placed: nothing was charged; pick another. */ slotGone?: boolean; /** The server refused to create the purchase (stock, prescription, slot taken…): nothing was charged. */ notPlaced?: boolean }
 
 const today = () => formatShortYear(MOCK_TODAY).replace(/^\w+, /, '')
 
@@ -189,6 +189,17 @@ function clearDrafts(intent: PaymentIntent) {
 }
 
 /**
+ * Live: the purchase held by a checkout that didn't finish was paid some other way ("Pay now" on
+ * the order, booking or appointment). What it bought leaves the drafts, so it isn't bought twice.
+ */
+export function settledElsewhere(purposeCode: string) {
+  const { intent, inflight, clear } = useCheckout.getState()
+  if (!intent || inflight?.hold.purposeCode !== purposeCode) return
+  clearDrafts(intent)
+  clear()
+}
+
+/**
  * Live: a payment that went through after the app stopped waiting (a late UPI or bank
  * confirmation). Returns the success outcome once the server has it, else null.
  */
@@ -200,12 +211,22 @@ export async function checkLatePayment(): Promise<PaymentOutcome | null> {
   if (outcome?.ok) {
     clearDrafts(intent)
     clear()
-  }
+  } else if (outcome) useCheckout.setState({ lastFailure: outcome })
   return outcome
 }
 
 /** Charges the current intent and, once paid, creates whatever it was for. */
-export async function runPayment(): Promise<PaymentOutcome> {
+/** The payment being run: a second call meanwhile (a screen pushed twice) shares it instead of opening a second checkout. */
+let running: Promise<PaymentOutcome> | null = null
+
+export function runPayment(): Promise<PaymentOutcome> {
+  running ??= runOnce().finally(() => {
+    running = null
+  })
+  return running
+}
+
+async function runOnce(): Promise<PaymentOutcome> {
   const { intent, clear } = useCheckout.getState()
   if (!intent) return { ok: false, reason: 'No payment in progress.' }
   if (LIVE) {
