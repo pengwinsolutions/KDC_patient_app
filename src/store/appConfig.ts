@@ -51,6 +51,12 @@ export interface PublicConfigBody {
   payments?: { provider: 'cashfree' | string; environment: 'sandbox' | 'production' | string } | null
 }
 
+/** An https:// link the app may open, else null (never another scheme: intent:, file:, a deep link…). */
+export function httpsUrl(value: unknown): string | null {
+  const url = typeof value === 'string' ? value.trim() : ''
+  return /^https:\/\/[^\s/?#]+[^\s]*$/i.test(url) ? url : null
+}
+
 /** Adopts a /config/public body; anything missing or malformed keeps its default. */
 export function adoptPublicConfig(body: PublicConfigBody) {
   const d = DEFAULT_APP_CONFIG
@@ -65,7 +71,7 @@ export function adoptPublicConfig(body: PublicConfigBody) {
     otpResendSeconds: Number.isInteger(resend) && resend! > 0 ? resend! : d.otpResendSeconds,
     supportPhone: body.app?.supportPhone?.trim() || d.supportPhone,
     supportEmail: body.app?.supportEmail?.trim() || null,
-    websiteUrl: body.app?.websiteUrl?.trim() || null,
+    websiteUrl: httpsUrl(body.app?.websiteUrl),
     // A server that doesn't send `payments` keeps the default; null means no online payments.
     onlinePayments: body.payments === undefined ? d.onlinePayments : body.payments !== null && typeof body.payments === 'object',
   })

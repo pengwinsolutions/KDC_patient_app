@@ -38,6 +38,7 @@ it('loads the patient app’s config once per call and adopts it, rules included
     supportPhone: '+91 40 1234 5678',
     supportEmail: 'care@example.test',
     minVersion: '1.2.0',
+    websiteUrl: 'https://example.test',
     maintenance: { enabled: true, message: 'Back at 6 AM' },
     otpLength: 4,
     otpResendSeconds: 45,
@@ -53,6 +54,15 @@ it('keeps the defaults when the call fails or values are malformed', async () =>
   expect(cfg.useAppConfig.getState()).toMatchObject({ loaded: false, otpLength: 6, supportPhone: cfg.DEFAULT_SUPPORT_PHONE, minVersion: null })
   cfg.adoptPublicConfig({ auth: { otpLength: 40 }, app: { supportPhone: '  ', minVersion: '' }, features: undefined })
   expect(cfg.useAppConfig.getState()).toMatchObject({ otpLength: 6, supportPhone: cfg.DEFAULT_SUPPORT_PHONE, minVersion: null, features: {}, maintenance: { enabled: false } })
+})
+
+it('only adopts an https website link (the update screen opens it)', () => {
+  for (const bad of ['http://example.test', 'javascript:alert(1)', 'intent://x#Intent;end', 'kdcpatient://s/home', 'file:///etc/hosts', 'https://', ' ', 42]) {
+    cfg.adoptPublicConfig({ app: { websiteUrl: bad as string } })
+    expect(cfg.useAppConfig.getState().websiteUrl).toBeNull()
+  }
+  cfg.adoptPublicConfig({ app: { websiteUrl: '  https://kdcplus.in/app  ' } })
+  expect(cfg.useAppConfig.getState().websiteUrl).toBe('https://kdcplus.in/app')
 })
 
 it('a feature is off when it or a parent is switched off; missing switches are on', () => {
