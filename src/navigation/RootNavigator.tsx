@@ -25,6 +25,7 @@ import '../services/live/sync-account';
 import { clearPatientCatalog } from '../store/catalog';
 import { purgeLegacyData } from '../store/storage';
 import { showToast } from '../store/toast';
+import { useCurrentScreen } from '../components/ui/Offline';
 
 // Live: nothing a demo build stored about a patient survives on the phone.
 purgeLegacyData();
@@ -185,22 +186,48 @@ function useSessionEnded() {
   }, []);
 }
 
+/** Splash, onboarding and sign-in: a push tapped while these show waits until the patient is in. */
+const BOOT_SCREENS = new Set(['splash', 'onboarding-1', 'onboarding-2', 'login', 'otp', 'profile-setup']);
+let pendingPush: { screen: string; params: Record<string, unknown> } | null = null;
+
+function goToPush(screen: string, params: Record<string, unknown>) {
+  const target = ALIASES[screen] ?? screen;
+  if (routes.tabRoots.has(target)) navigationRef.dispatch(CommonActions.navigate(MAIN, { screen: target, params }));
+  else navigationRef.dispatch(StackActions.push(target, params));
+}
+
+/**
+ * Opens a tapped push now, or once the splash and sign-in are done. A push that launches the app
+ * from closed arrives while the splash shows; the splash then resets to Home, which would replace
+ * a screen opened too early.
+ */
+const currentRoute = () => (navigationRef.getCurrentRoute() as { name?: string } | undefined)?.name;
+
+function openPush(screen: string, params: Record<string, unknown>) {
+  const current = navigationRef.isReady() ? currentRoute() : undefined;
+  if (!current || BOOT_SCREENS.has(current)) pendingPush = { screen, params };
+  else goToPush(screen, params);
+}
+
+/** On every navigation change: notes the screen on top (for the offline cover) and opens a push that arrived before the patient reached the app. */
+function flushPendingPush() {
+  const current = currentRoute();
+  useCurrentScreen.setState({ name: current ?? null });
+  if (!pendingPush || !current || BOOT_SCREENS.has(current)) return;
+  const p = pendingPush;
+  pendingPush = null;
+  goToPush(p.screen, p.params);
+}
+
 /** Push after sign-in: a tapped notification opens what it's about. */
 function usePush() {
   const signedIn = useSession((s) => Boolean(s.token) && s.profileComplete);
   useEffect(() => {
     if (!LIVE || !signedIn) return;
-    const open = (screen: string, params: Record<string, unknown>) => {
-      const go = () => {
-        const target = ALIASES[screen] ?? screen;
-        if (routes.tabRoots.has(target)) navigationRef.dispatch(CommonActions.navigate(MAIN, { screen: target, params }));
-        else navigationRef.dispatch(StackActions.push(target, params));
-      };
-      // A push that launched the app can arrive before navigation is ready.
-      if (navigationRef.isReady()) go();
-      else setTimeout(go, 500);
+    void startPush(openPush);
+    return () => {
+      pendingPush = null;
     };
-    void startPush(open);
   }, [signedIn]);
 }
 
@@ -212,7 +239,7 @@ export function RootNavigator() {
   /* Read once: later session changes navigate explicitly. */
   const [initialRoute] = useState(() => initialRouteFor(useSession.getState()));
   return (
-    <NavigationContainer ref={navigationRef} onReady={openDevLaunchScreen}>
+    <NavigationContainer ref={navigationRef} onReady={openDevLaunchScreen} onStateChange={flushPendingPush}>
       <Stack.Navigator initialRouteName={initialRoute} screenOptions={{ headerShown: false }}>
         <Stack.Screen name={MAIN} component={MainTabs} />
         {STACK_ROUTES.map((r) => (

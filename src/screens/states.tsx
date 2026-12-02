@@ -6,7 +6,6 @@ import {
   ShoppingCart,
   FlaskConical,
   CloudOff,
-  WifiOff,
   XCircle,
   Clock,
   UserX,
@@ -29,16 +28,19 @@ import { Button, StickyBar } from '../components/ui/Button'
 import { Avatar, Card, SectionHeader, StatusBadge, Divider, KeyValue, Segmented } from '../components/ui/Display'
 import { StateBlock, LoadingState, EcgLoader, SkeletonDoctorCard, Skeleton, Banner } from '../components/ui/Feedback'
 import { SearchInput } from '../components/ui/Inputs'
+import { OFFLINE_TITLE, OfflineIllustration } from '../components/ui/Offline'
 import { Logo, EcgLine } from '../components/ui/Logo'
 import { rupee } from '../mock-data/mock'
 import { useNavigation } from '@react-navigation/native'
 import { useNav } from '../navigation/navigation'
+import { useHardwareBack } from '../hooks/useHardwareBack'
 import { getDoctor, useCatalog } from '../store/catalog'
 import { useBooking, useSelectedDoctor } from '../store/booking'
 import { useAppointments } from '../store/appointments'
 import { useCall } from '../store/call'
 import { useCheckout, runPayment, checkLatePayment } from '../flows/payment'
 import { CASH_ON_DELIVERY, usePayments } from '../store/payments'
+import { cashAllowed } from '../store/appConfig'
 import { LIVE } from '../services/config'
 import { finishConsultation } from '../flows/consultation'
 import { CancelAppointmentModal } from '../components/forms/AppointmentDialogs'
@@ -276,17 +278,20 @@ export function OfflineScreen() {
   const nav = useNav()
   return (
     <StateScreen title="Doctors">
-      <StateBlock
-        icon={<WifiOff className="h-[31px] w-[31px]" strokeWidth={1.8} />}
-        title="You’re offline"
-        body="Check your mobile data or Wi-Fi connection. Your prescriptions and reports are still available offline."
-        primary={<Button onClick={nav.back} icon={<RefreshCw className="h-[17px] w-[17px]" strokeWidth={2.3} />}>Retry</Button>}
-        secondary={
+      {/* The same presentation as the app-wide offline cover (components/ui/Offline). */}
+      <Div className="flex-col items-center px-8 text-center">
+        <OfflineIllustration />
+        <P className="mt-7 text-title-md text-ink-900">{OFFLINE_TITLE}</P>
+        <P className="mt-2 max-w-[290px] text-center text-body leading-[22px] text-ink-500">
+          Check your mobile data or Wi-Fi connection. Your prescriptions and reports are still available offline.
+        </P>
+        <Div className="mt-7 w-full gap-2.5">
+          <Button onClick={nav.back} icon={<RefreshCw className="h-[17px] w-[17px]" strokeWidth={2.3} />}>Retry</Button>
           <Button variant="tertiary" onClick={() => nav.navigate('records')}>
             View saved records
           </Button>
-        }
-      />
+        </Div>
+      </Div>
       <Div className="mt-8 px-6">
         <Banner
           tone="brand"
@@ -313,7 +318,9 @@ export function PaymentFailedScreen() {
   const retry = () => (intent ? nav.navigate('st-payment-processing', { replace: true }) : nav.navigate('payment'))
   const changeMethod = () => (intent ? nav.back() : nav.navigate('payment'))
   // Live: say what actually happened; the slot note only while the server still holds it.
-  const liveTitle = failure?.notServiceable ? 'We don’t deliver there yet' : failure?.cancelled ? 'Payment cancelled' : failure?.refunded ? 'Payment refunded' : failure?.pending ? 'Waiting for your bank' : 'Payment didn’t go through'
+  // Nothing was placed and retrying the same choice fails the same way: go back and choose again.
+  const chooseAgain = Boolean(failure?.refunded || failure?.notServiceable || failure?.slotGone)
+  const liveTitle = failure?.notServiceable ? 'We don’t deliver there yet' : failure?.slotGone ? 'Choose another delivery window' : failure?.cancelled ? 'Payment cancelled' : failure?.refunded ? 'Payment refunded' : failure?.pending ? 'Waiting for your bank' : 'Payment didn’t go through'
 
   // Live: while the server still holds the purchase, keep checking quietly. A UPI or bank
   // confirmation that arrives after the app stopped waiting moves straight on to success,
@@ -381,12 +388,12 @@ export function PaymentFailedScreen() {
       <StickyBar>
         <Div className="gap-2.5">
           {/* Refunded: the same purchase can't go through (e.g. the slot was taken), so choose again rather than pay again. */}
-          {LIVE && failure?.refunded ? (
-            <Button onClick={changeMethod}>Choose again</Button>
+          {LIVE && chooseAgain ? (
+            <Button onClick={changeMethod}>{failure?.slotGone ? 'Choose another window' : failure?.notServiceable ? 'Choose another address' : 'Choose again'}</Button>
           ) : (
             <Button onClick={retry}>{LIVE && !inflight ? 'Try again' : 'Retry payment'}</Button>
           )}
-          {!(LIVE && failure?.refunded) && (
+          {!(LIVE && chooseAgain) && (
             <Button variant="tertiary" onClick={changeMethod}>
               {LIVE ? 'Go back' : 'Use a different method'}
             </Button>
@@ -407,10 +414,13 @@ export function PaymentProcessingScreen() {
   const consultation = intent?.kind === 'consultation' ? intent : null
   const doctor = consultation ? getDoctor(consultation.doctorId) : preview
   const inflight = useCheckout((s) => s.inflight)
-  const cashChosen = usePayments((s) => s.selectedMethodId === CASH_ON_DELIVERY.id)
-  // Cash on delivery places the order without taking a payment: don't say "paying" or "Razorpay".
+  const cashChosen = usePayments((s) => s.selectedMethodId === CASH_ON_DELIVERY.id) && cashAllowed()
+  // Cash on delivery places the order without taking a payment: don't say "paying" or "Cashfree".
   const cash = LIVE && (inflight ? !inflight.hold.online : (intent?.kind === 'pharmacy' || intent?.kind === 'diagnostic') && cashChosen)
 
+  // Android back would drop the patient on the bill with the charge still running (and a Pay
+  // button to press again): it's held until the payment settles, as the screen asks.
+  useHardwareBack(intent ? () => true : null)
   React.useEffect(() => {
     navigation.setOptions({ gestureEnabled: false })
     if (!useCheckout.getState().intent) return
@@ -452,7 +462,7 @@ export function PaymentProcessingScreen() {
 
         <Div className="mt-6 flex-row items-center gap-2 text-caption text-ink-400">
           <Span className="h-[6px] w-[6px] animate-pulse rounded-full bg-brand-600" />
-          {cash ? 'Cash on delivery' : LIVE ? 'Secured by Razorpay' : 'Verifying with your bank'}
+          {cash ? 'Cash on delivery' : LIVE ? 'Secured by Cashfree' : 'Verifying with your bank'}
         </Div>
       </Div>
     </Screen>

@@ -1,7 +1,6 @@
 /**
  * Live lab reports: /patient/reports (the list, into the catalogue's labReports) and a report's
- * detail (results, pathologist, doctors' reviews, files). Report files can't be opened in the app
- * yet: that needs an authenticated file viewer.
+ * detail (results, pathologist, doctors' reviews, files). Files open through flows/files.ts.
  */
 import { create } from 'zustand'
 import type { PatientReport } from '../../types'
@@ -35,7 +34,8 @@ export interface ApiReportDetail extends ApiReport {
   summary: string | null
   nabl: string | null
   branch: string | null
-  results: { name: string; value: string; unit: string | null; range: string | null; flag: 'normal' | 'borderline' | 'high' | 'low' }[]
+  /** flag: the server's resultFlags; read it through domain/medical labFlag (an unknown one is never "normal"). */
+  results: { name: string; value: string; unit: string | null; range: string | null; flag: 'normal' | 'borderline' | 'high' | 'low' | 'critical' | (string & {}) }[]
   files: { fileId: number; kind: string; pages: number; primary: boolean }[]
   reviews: { doctor: { code: string; name: string }; note: string | null; reviewedAt: string }[]
 }

@@ -2,7 +2,11 @@ import { Btn, Div, P, Span } from '../primitives/index'
 import React, { useContext } from 'react'
 import { ChevronLeft, Home, Stethoscope, CalendarDays, Package, User } from '../primitives/icons'
 import { useNav, type TabId } from '../../navigation/navigation'
+import { useHardwareBack } from '../../hooks/useHardwareBack'
 import { DEVICE, DirectStickyHeader, InTabs, tabBarInset } from './Screen'
+
+/** The 38pt back button reaches the 44pt minimum touch target. */
+const BACK_HIT_SLOP = 3
 
 /**
  * iOS-style navigation bar. Pinned below the Dynamic Island, translucent on
@@ -33,17 +37,33 @@ export function ScreenHeader({
   const nav = useNav()
   const dark = tone === 'dark'
   const direct = useContext(DirectStickyHeader)
+  // A screen-specific back (e.g. a step back inside the screen) also runs on Android's back.
+  useHardwareBack(onBack)
   const handleBack = onBack ?? (() => (backTo ? nav.navigate(backTo) : nav.back()))
   return (
     <Div
       className={`${embedded ? '' : 'z-40'} ${
-        transparent ? '' : dark ? 'bg-ink-900/85 ' : 'bg-white/88 '
+        // Solid: without a native blur a see-through bar lets the page show behind the title when it scrolls.
+        transparent ? '' : dark ? 'bg-ink-900 ' : 'bg-white '
       } ${border && !transparent ? (dark ? '' : 'border-b border-ink-100') : ''}`}
-      style={embedded ? undefined : { marginTop: direct ? 0 : -DEVICE.safeTop, paddingTop: DEVICE.safeTop }}
+      style={
+        embedded
+          ? undefined
+          : {
+              marginTop: direct ? 0 : -DEVICE.safeTop,
+              paddingTop: DEVICE.safeTop,
+              // Android draws views with a shadow (cards, timeline ticks) above those without one
+              // whatever their order: a high, invisible elevation keeps the bar on top while scrolling.
+              elevation: 30,
+              shadowColor: 'transparent',
+            }
+      }
     >
       <Div className="relative flex-row h-[50px] items-center px-2">
         <Btn
           onPress={handleBack}
+          accessibilityLabel="Back"
+          hitSlop={BACK_HIT_SLOP}
           className={`tap flex-col h-[38px] w-[38px] shrink-0 items-center justify-center rounded-full ${
             transparent ? 'bg-white/88 shadow-tile ' : ''
           }`}
@@ -77,11 +97,14 @@ export function LargeHeader({
   right?: React.ReactNode
 }) {
   const nav = useNav()
+  useHardwareBack(onBack)
   return (
     <Div className="bg-white px-5 pb-4" style={{ marginTop: -DEVICE.safeTop, paddingTop: DEVICE.safeTop }}>
       <Div className="flex-row h-[50px] items-center justify-between">
         <Btn
           onPress={onBack ?? nav.back}
+          accessibilityLabel="Back"
+          hitSlop={BACK_HIT_SLOP}
           className="tap -ml-2 flex-col h-[38px] w-[38px] items-center justify-center rounded-full"
         >
           <ChevronLeft className="h-[23px] w-[23px] text-ink-800" strokeWidth={2.4} />
@@ -117,10 +140,10 @@ export function BottomNav({ active }: { active: TabId }) {
 export function BottomNavBar({ active, onSelect }: { active: TabId; onSelect: (t: (typeof TABS)[number]) => void }) {
   return (
     <Div
-      className="absolute inset-x-0 bottom-0 z-40 border-t border-ink-100 bg-white/94 "
+      className="absolute inset-x-0 bottom-0 z-40 border-t border-ink-100 bg-white shadow-sheet"
       style={{ paddingBottom: tabBarInset() }}
     >
-      <Div className="flex-row items-start justify-around px-1 pt-2">
+      <Div className="flex-row items-start justify-around px-1 pt-[10px]">
         {TABS.map((t) => {
           const on = t.id === active
           const Icon = t.icon
@@ -128,14 +151,14 @@ export function BottomNavBar({ active, onSelect }: { active: TabId; onSelect: (t
             <Btn
               key={t.id}
               onPress={() => onSelect(t)}
-              className="tap  w-[72px] flex-col items-center gap-[5px] pb-1"
+              className="tap min-h-[52px] w-[72px] flex-col items-center gap-[6px] pb-1.5"
             >
               <Icon
-                className={`h-[23px] w-[23px] ${on ? 'text-brand-600' : 'text-ink-400'}`}
+                className={`h-[24px] w-[24px] ${on ? 'text-brand-600' : 'text-ink-400'}`}
                 strokeWidth={on ? 2.4 : 1.9}
               />
               <Span
-                className={`whitespace-nowrap text-[10.5px] leading-none ${on ? 'font-bold text-brand-600' : 'font-medium text-ink-400'}`}
+                className={`whitespace-nowrap text-[11px] leading-[14px] ${on ? 'font-bold text-brand-600' : 'font-medium text-ink-400'}`}
               >
                 {t.label}
               </Span>

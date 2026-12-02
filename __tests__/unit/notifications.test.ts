@@ -19,7 +19,7 @@ describe('where a notification opens', () => {
     ['order', 'order-tracking', { id: 'KDC-X-1' }],
     ['payment', 'payments', {}],
     ['membership', 'membership-manage', {}],
-    ['support_ticket', 'help', {}],
+    ['support_ticket', 'support-ticket', { id: 'KDC-X-1' }],
   ])('%s → %s', (type, screen, params) => {
     expect(notificationRoute(item(type))).toEqual({ screen, params })
   })
@@ -27,6 +27,11 @@ describe('where a notification opens', () => {
   it('opens nothing for an unknown kind or without a code', () => {
     expect(notificationRoute(item('campaign'))).toBeNull()
     expect(notificationRoute(item('order', null))).toBeNull()
+  })
+
+  it('a support reply without a ticket code opens the ticket list', () => {
+    expect(notificationRoute(item('support_ticket', null))).toEqual({ screen: 'support-tickets', params: {} })
+    expect(pushRoute({ data: { type: 'support_ticket', code: 'TK-7' } })).toEqual({ screen: 'support-ticket', params: { id: 'TK-7' } })
   })
 
   it('a tapped push routes like the inbox, from its data', () => {

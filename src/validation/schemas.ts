@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { mobileProblem } from '../utils/mobileInput'
 import { HEIGHT_CM, measureError, WEIGHT_KG } from '../domain/medical'
 
 const digits = (s: string) => s.replace(/\D/g, '')
@@ -10,11 +11,16 @@ const stripCountry = (s: string) => {
 }
 
 /** The server's rule: 10 digits starting 6–9 (Indian mobile numbers). */
-const isMobile = (s: string) => /^[6-9]\d{9}$/.test(stripCountry(s))
 
-const requiredMobile = z.string().refine(isMobile, 'Enter a 10-digit mobile number')
+const requiredMobile = z.string().superRefine((s, ctx) => {
+  const problem = mobileProblem(s)
+  if (problem) ctx.addIssue({ code: 'custom', message: problem })
+})
 
-const optionalMobile = z.string().refine((s) => !s.trim() || isMobile(s), 'Enter a 10-digit mobile number')
+const optionalMobile = z.string().superRefine((s, ctx) => {
+  const problem = s.trim() ? mobileProblem(s) : null
+  if (problem) ctx.addIssue({ code: 'custom', message: problem })
+})
 
 const personName = z
   .string()
@@ -37,9 +43,12 @@ export const maskMobile = (mobile: string) => {
 export const loginSchema = z.object({ mobile: requiredMobile })
 export type LoginForm = z.infer<typeof loginSchema>
 
-export const otpSchema = z.object({
-  code: z.string().regex(/^\d{6}$/, 'Enter all 6 digits of the code'),
-})
+/** The sign-in code form for a code of `length` digits (the server's `auth.otpLength`). */
+export const otpSchemaFor = (length: number) =>
+  z.object({
+    code: z.string().regex(new RegExp(`^\\d{${length}}$`), `Enter all ${length} digits of the code`),
+  })
+export const otpSchema = otpSchemaFor(6)
 export type OtpForm = z.infer<typeof otpSchema>
 
 export const profileSchema = z.object({

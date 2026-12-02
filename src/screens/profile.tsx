@@ -1,12 +1,13 @@
 import { Btn, Div, P, Span } from '../components/primitives/index'
 import React from 'react'
-import { User, Users, HeartPulse, CalendarDays, FileText, FlaskConical, CreditCard, MapPin, Bell, ShieldCheck, LifeBuoy, Settings as SettingsIcon, ChevronRight, Sparkles, Pencil, LogOut, Globe, Lock, FileCheck, MessageSquare, Phone, Plus, Droplet, Trash2, Download } from '../components/primitives/icons'
+import { Linking } from 'react-native'
+import { User, Users, HeartPulse, CalendarDays, FileText, FlaskConical, CreditCard, MapPin, Bell, ShieldCheck, LifeBuoy, Settings as SettingsIcon, ChevronRight, Sparkles, Pencil, LogOut, Lock, FileCheck, MessageSquare, Phone, Plus, Droplet, Trash2, Download } from '../components/primitives/icons'
 import { Screen, DEVICE } from '../components/ui/Screen'
 import { refreshInbox } from '../notifications/inbox'
 import { Deferred } from '../components/ui/Deferred'
 import { ScreenHeader, LargeHeader, BottomNav, HScroll } from '../components/ui/Nav'
 import { Button, IconButton, StickyBar } from '../components/ui/Button'
-import { Field, OtpInput, RadioRow, SearchInput, TextArea, Toggle } from '../components/ui/Inputs'
+import { Field, OtpInput, SearchInput, TextArea, Toggle } from '../components/ui/Inputs'
 import { Avatar, Card, Group, ListRow, SectionHeader, Segmented, MetaChip, FilterChip } from '../components/ui/Display'
 import { Modal, SheetModal, StateBlock } from '../components/ui/Feedback'
 import { NotificationCard, AddressCard, PaymentRow } from '../components/cards/index'
@@ -22,7 +23,7 @@ import { useAddresses } from '../store/addresses'
 import { spendSummary, usePayments } from '../store/payments'
 import { membershipEntryScreen, totalSaved, useMembership } from '../store/membership'
 import { planById } from '../mock-data/membership'
-import { LANGUAGES, useSettings, type Toggles } from '../store/settings'
+import { useSettings, type Toggles } from '../store/settings'
 import { getDoctor, useCatalog } from '../store/catalog'
 import { upcomingOf, useAppointments } from '../store/appointments'
 import { showToast } from '../store/toast'
@@ -35,6 +36,8 @@ import { notificationRoute } from '../services/live/notifications'
 import { deleteAccount, requestDeletionCode } from '../services/live/account'
 import { loadRecordCounts } from '../services/live/records'
 import { createTicket, loadTicketCategories } from '../services/live/support'
+import { filePaths, openFileOrToast } from '../flows/files'
+import { useAppConfig, useFeature } from '../store/appConfig'
 import { api } from '../services/live/http'
 import { useRecords } from '../store/records'
 import { orderPrescription } from '../flows/prescriptions'
@@ -140,6 +143,7 @@ export function ProfileScreen() {
   const plan = planById(membership.planId)
   const saved = totalSaved(membership.ledger)
   const active = membership.status === 'active'
+  const membershipOn = useFeature('membership')
 
   const careMenu = [
     { Icon: User, label: 'Personal information', sub: 'Name, date of birth, contact', screen: 'profile-setup' },
@@ -158,7 +162,7 @@ export function ProfileScreen() {
     { Icon: Bell, label: 'Notifications', sub: 'Push, SMS and email', screen: 'notifications' },
     { Icon: ShieldCheck, label: 'Privacy & security', sub: 'Data, consent and devices', screen: 'settings' },
     { Icon: LifeBuoy, label: 'Help & support', sub: 'Chat, call and FAQs', screen: 'help' },
-    { Icon: SettingsIcon, label: 'Settings', sub: 'Language, legal, account', screen: 'settings' },
+    { Icon: SettingsIcon, label: 'Settings', sub: 'Notifications, legal, account', screen: 'settings' },
   ]
 
   return (
@@ -202,7 +206,7 @@ export function ProfileScreen() {
 
         {/* Menus */}
         <Div className="gap-5 px-5 pt-5">
-          <Btn
+          {membershipOn && <Btn
             onPress={() => nav.navigate(membershipEntryScreen(membership.status))}
             className="tap relative w-full overflow-hidden rounded-card bg-ink-900 p-4 text-left shadow-card"
           >
@@ -221,7 +225,7 @@ export function ProfileScreen() {
               </Span>
               <ChevronRight className="h-[17px] w-[17px] shrink-0 text-white/40" strokeWidth={2.4} />
             </Span>
-          </Btn>
+          </Btn>}
 
           <Div>
             <SectionHeader title="Your care" className="!px-0 pb-2.5" />
@@ -369,7 +373,7 @@ export function PaymentsScreen() {
           title="Payments"
           border={false}
           right={
-            // Live: statements and invoice PDFs need a file viewer, which the app doesn't have yet.
+            // Live: there's no patient statement on the server (invoices open from each payment).
             LIVE ? undefined : (
               <IconButton size={36} label="Export" onClick={() => showToast('Statement saved to Files', 'success', 'KDC-payments.pdf')}>
                 <Download className="h-[16px] w-[16px] text-ink-700" strokeWidth={2.2} />
@@ -420,11 +424,9 @@ export function PaymentsScreen() {
                 p={p}
                 onClick={() =>
                   LIVE
-                    ? showToast(
-                        p.invoiceNumber ? `Invoice ${p.invoiceNumber}` : `Payment ${p.id}`,
-                        'info',
-                        p.refundedAmount ? `${rupee(p.refundedAmount)} refunded to the original method` : `For ${p.ref}`,
-                      )
+                    ? p.invoiceNumber
+                      ? void openFileOrToast(filePaths.invoice(p.invoiceNumber), `${p.invoiceNumber}.pdf`, 'We couldn’t open the invoice. Please try again.')
+                      : showToast(`Payment ${p.id}`, 'info', p.refundedAmount ? `${rupee(p.refundedAmount)} refunded to the original method` : `For ${p.ref}`)
                     : showToast('Invoice saved to Files', 'success', `${p.ref}.pdf`)
                 }
               />
@@ -453,13 +455,27 @@ export function HelpScreen() {
   const recent = upcomingOf(appointments)[0]
   const result = useHelpSearch(text)
   const [contact, setContact] = React.useState(false)
+  // Live: the support line and email an admin set (config/public), else the published defaults.
+  const supportPhone = useAppConfig((s) => s.supportPhone)
+  const supportEmail = useAppConfig((s) => s.supportEmail)
   const topics = result.data?.topics ?? []
   const questions = result.data?.questions ?? []
   const nothing = result.isSuccess && topics.length === 0 && questions.length === 0
   return (
     <Screen background="bg-canvas" padBottom={false}>
       <Div className="bg-white px-5 pb-4" style={{ marginTop: -DEVICE.safeTop, paddingTop: DEVICE.safeTop }}>
-        <ScreenHeader embedded title="Help & support" border={false} />
+        <ScreenHeader
+          embedded
+          title="Help & support"
+          border={false}
+          right={
+            LIVE ? (
+              <Btn onPress={() => nav.navigate('support-tickets')} className="tap px-1 py-1 text-body-sm font-semibold text-brand-600">
+                My tickets
+              </Btn>
+            ) : undefined
+          }
+        />
         <Div className="pb-1">
           <SearchInput placeholder="Describe your issue" value={text} onChange={setText} />
         </Div>
@@ -546,7 +562,7 @@ export function HelpScreen() {
           <Button
             variant="tertiary"
             className="flex-1"
-            onClick={() => showToast('Calling KDC+ support', 'info', '1800 000 5532')}
+            onClick={() => (LIVE ? void Linking.openURL(`tel:${supportPhone.replace(/[^\d+]/g, '')}`).catch(() => showToast('Call KDC+ support', 'info', supportPhone)) : showToast('Calling KDC+ support', 'info', supportPhone))}
             icon={<Phone className="h-[16px] w-[16px]" strokeWidth={2.2} />}
           >
             Call support
@@ -560,17 +576,25 @@ export function HelpScreen() {
           </Button>
         </Div>
         <P className="mt-2.5 text-center text-caption text-ink-400">
-          {LIVE ? 'Our team replies to your message by notification' : 'Available 24 × 7 · Average response under 2 minutes'}
+          {LIVE ? `Our team replies in My tickets, and lets you know by notification${supportEmail ? ` · ${supportEmail}` : ''}` : 'Available 24 × 7 · Average response under 2 minutes'}
         </P>
       </StickyBar>
 
-      {LIVE && <SupportMessageSheet visible={contact} draft={text} bookingRef={recent?.bookingId} onClose={() => setContact(false)} />}
+      {LIVE && (
+        <SupportMessageSheet
+          visible={contact}
+          draft={text}
+          bookingRef={recent?.bookingId}
+          onClose={() => setContact(false)}
+          onSent={(id) => nav.navigate('support-ticket', { params: { id } })}
+        />
+      )}
     </Screen>
   )
 }
 
 /** Live: "Chat support" opens a support ticket (the team answers in the ticket and by notification). */
-function SupportMessageSheet({ visible, draft, bookingRef, onClose }: { visible: boolean; draft: string; bookingRef?: string; onClose: () => void }) {
+function SupportMessageSheet({ visible, draft, bookingRef, onClose, onSent }: { visible: boolean; draft: string; bookingRef?: string; onClose: () => void; onSent?: (ticketId: string) => void }) {
   const categories = useQuery({ queryKey: ['ticket-categories'], queryFn: loadTicketCategories, enabled: visible })
   const [category, setCategory] = React.useState('Other')
   const [message, setMessage] = React.useState('')
@@ -592,6 +616,7 @@ function SupportMessageSheet({ visible, draft, bookingRef, onClose }: { visible:
       showToast('Message sent to KDC+ support', 'success', `Ticket ${t.id}`)
       setMessage('')
       onClose()
+      onSent?.(t.id)
     } catch (e) {
       showToast(errorMessage(e, 'Could not send your message. Please try again.'), 'critical')
     } finally {
@@ -641,7 +666,6 @@ export function SettingsScreen() {
   const patient = useProfile((s) => s.profile)
   const memberCount = useFamily((s) => s.members.length)
   const settings = useSettings()
-  const [languageOpen, setLanguageOpen] = React.useState(false)
   const [confirm, setConfirm] = React.useState<'logout' | 'delete' | null>(null)
   const [deleting, setDeleting] = React.useState(false)
   const devices = useQuery({
@@ -747,29 +771,14 @@ export function SettingsScreen() {
           </Group>
         </Div>
 
-        <Div>
-          <SectionHeader title="Preferences" className="!px-0 pb-2.5" />
-          <Group>
-            <ListRow
-              icon={<Globe className="h-[16px] w-[16px]" strokeWidth={2.1} />}
-              title="Language"
-              onClick={() => setLanguageOpen(true)}
-              trailing={
-                <Span className="flex-row items-center gap-2">
-                  <Span className="text-body-sm text-ink-400">{settings.language}</Span>
-                  <ChevronRight className="h-[17px] w-[17px] text-ink-300" />
-                </Span>
-              }
-              last
-            />
-          </Group>
-        </Div>
 
         <Div>
           <SectionHeader title="Legal" className="!px-0 pb-2.5" />
           <Group>
-            <ListRow icon={<FileCheck className="h-[16px] w-[16px]" strokeWidth={2.1} />} title="Terms of Service" onClick={() => showToast('Terms of Service', 'info', 'Last updated 1 Jan 2026')} />
-            <ListRow icon={<ShieldCheck className="h-[16px] w-[16px]" strokeWidth={2.1} />} title="Privacy Policy" onClick={() => showToast('Privacy Policy', 'info', 'Last updated 1 Jan 2026')} />
+            {/* Live: the pages published in Admin → Content (GET /public/pages/:slug). */}
+            <ListRow icon={<FileCheck className="h-[16px] w-[16px]" strokeWidth={2.1} />} title="Terms of Service" onClick={() => (LIVE ? nav.navigate('legal', { params: { slug: 'terms' } }) : showToast('Terms of Service', 'info', 'Last updated 1 Jan 2026'))} />
+            <ListRow icon={<ShieldCheck className="h-[16px] w-[16px]" strokeWidth={2.1} />} title="Privacy Policy" onClick={() => (LIVE ? nav.navigate('legal', { params: { slug: 'privacy-policy' } }) : showToast('Privacy Policy', 'info', 'Last updated 1 Jan 2026'))} />
+            {LIVE ? <ListRow icon={<FileText className="h-[16px] w-[16px]" strokeWidth={2.1} />} title="Cancellation & Refund Policy" onClick={() => nav.navigate('legal', { params: { slug: 'refund-policy' } })} /> : null}
             <ListRow icon={<FileText className="h-[16px] w-[16px]" strokeWidth={2.1} />} title="Licences and attributions" last onClick={() => showToast('Open-source licences', 'info')} />
           </Group>
         </Div>
@@ -801,18 +810,13 @@ export function SettingsScreen() {
         </Div>
       </Div>
 
-      <SelectLanguage
-        open={languageOpen}
-        current={settings.language}
-        onSelect={settings.setLanguage}
-        onClose={() => setLanguageOpen(false)}
-      />
 
       {confirm && (
         <Modal
           tone="critical"
           icon={<LogOut className="h-[26px] w-[26px]" strokeWidth={2} />}
           title={confirm === 'logout' ? 'Log out of KDC+?' : 'Delete your account?'}
+          onClose={() => setConfirm(null)}
           body={
             confirm === 'logout'
               ? 'You will need your mobile number and a new code to sign in again.'
@@ -898,36 +902,6 @@ function DeleteAccountSheet({ visible, mobile, onClose, onDeleted }: { visible: 
   )
 }
 
-function SelectLanguage({
-  open,
-  current,
-  onSelect,
-  onClose,
-}: {
-  open: boolean
-  current: string
-  onSelect: (language: (typeof LANGUAGES)[number]['label']) => void
-  onClose: () => void
-}) {
-  return (
-    <SheetModal visible={open} onClose={onClose} title="Language">
-      <Div className="gap-2 pb-2">
-        {LANGUAGES.map((l) => (
-          <RadioRow
-            key={l.label}
-            title={l.native}
-            subtitle={l.label}
-            selected={l.label === current}
-            onClick={() => {
-              onSelect(l.label)
-              onClose()
-            }}
-          />
-        ))}
-      </Div>
-    </SheetModal>
-  )
-}
 
 function SettingToggle({
   label,

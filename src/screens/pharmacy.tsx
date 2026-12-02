@@ -24,6 +24,15 @@ import {
   Lock,
   Minus,
   Plus,
+  BadgeCheck,
+  Banknote,
+  Building2,
+  CalendarDays,
+  CreditCard,
+  Hourglass,
+  KeyRound,
+  LifeBuoy,
+  XCircle,
 } from '../components/primitives/icons'
 import { Screen, DEVICE } from '../components/ui/Screen'
 import { ScreenHeader, BottomNav, HScroll } from '../components/ui/Nav'
@@ -41,9 +50,10 @@ import {
   ProgressBar,
   StepBar,
 } from '../components/ui/Display'
-import { Banner, SheetModal, Skeleton, Timeline, Toast, type TimelineStep } from '../components/ui/Feedback'
+import { Banner, SheetModal, Skeleton, StateBlock, Timeline, Toast, type TimelineStep } from '../components/ui/Feedback'
+import { Loader } from '../components/ui/Loader'
 import { MedicineCard, AddressCard, PaymentMethodRow } from '../components/cards/index'
-import { AddressFormSheet } from '../components/forms/Sheets'
+import { AddressFormSheet, MemberChoice } from '../components/forms/Sheets'
 import { rupee } from '../mock-data/mock'
 import { SCENE } from '../mock-data/media'
 import { MemberDiscountLine, PlusTag, PlusUpsell } from '../components/ui/Membership'
@@ -56,22 +66,31 @@ import { CASH_ON_DELIVERY, PAY_ONLINE, usePayments } from '../store/payments'
 import { pharmacyOrderById, useOrders } from '../store/orders'
 import { completedUploads, useUploads } from '../store/uploads'
 import { showToast } from '../store/toast'
+import { openInvoiceFor } from '../flows/files'
+import { useFeature, useOnlinePayments } from '../store/appConfig'
+import { useFamily } from '../store/family'
+import { PayNowCard } from '../components/ui/PayNowCard'
 import { services } from '../services'
 import type { PickResult } from '../services/documents'
-import { orderPrescription } from '../flows/prescriptions'
+import { orderPrescription, reorderSummary } from '../flows/prescriptions'
 import { useCheckout } from '../flows/payment'
 import { usePricing } from '../hooks/usePricing'
 import { useMedicineDetail, useMedicineSearch } from '../hooks/queries'
 import { LIVE } from '../services/config'
-import { loadPharmacyOrder } from '../services/live/pharmacy'
+import { cancelPharmacyOrder, deliveryWindow, loadMedicine, loadPharmacyOrder, quotePharmacyCart, type CartQuote } from '../services/live/pharmacy'
 import { checkServiceable, pincodeOf, useServiceability } from '../services/live/serviceability'
 import { atToDay, atToTime } from '../services/live/map'
 import { careRules } from '../services/live/doctors'
 import { pharmacyDelivery } from '../domain/pricing'
 import '../services/live/sync-commerce'
 import { useNow } from '../hooks/useNow'
-import { cartSubtotal, rxCoverage, type MedicineFilter } from '../domain/catalogue'
+import { cartSubtotal, MAX_QTY_PER_ITEM, rxCoverage, type MedicineFilter } from '../domain/catalogue'
 import {
+  awaitsRxCheck,
+  canPatientCancel,
+  CANCEL_REASONS,
+  isRxRejected,
+  rxRejectionNote,
   canRequestReturn,
   CHANGE_ACTION_LABEL,
   changeLineText,
@@ -134,11 +153,16 @@ export function PharmacyHomeScreen() {
   const actions = useMedicineCardActions()
   const lines = reorderLines()
   const rxDoctor = getDoctor(prescription.doctorId)
-  /* Live: only when the latest KDC+ prescription has medicines in the catalogue. */
-  const showReorder = !LIVE || lines.length > 0
+  /* Live: only when the latest KDC+ prescription is still valid and has medicines in stock in the catalogue. */
+  const showReorder = !LIVE || (lines.length > 0 && prescription.active !== false)
   const reorderTotal = memberPrice(useSubtotal(lines), 'pharmacy')
-  const addAll = () => {
-    orderPrescription(prescription, getDoctor(prescription.doctorId).name)
+  const [adding, setAdding] = React.useState(false)
+  const addAll = async () => {
+    if (adding) return
+    setAdding(true)
+    const result = await orderPrescription(prescription, getDoctor(prescription.doctorId).name).finally(() => setAdding(false))
+    const said = reorderSummary(result, prescription.medicines.length)
+    showToast(said.title, said.tone, said.body)
     nav.navigate('cart')
   }
   return (
@@ -225,9 +249,10 @@ export function PharmacyHomeScreen() {
               </Div>
               <Btn
                 onPress={addAll}
+                disabled={adding}
                 className="flex-row w-full items-center justify-between border-t border-ink-100 bg-brand-50/60 px-4 py-3"
               >
-                <Span className="text-body-sm font-bold text-brand-700">Add all {LIVE ? lines.length : 3} to cart</Span>
+                <Span className="text-body-sm font-bold text-brand-700">{adding ? 'Adding…' : `Add all ${LIVE ? lines.length : 3} to cart`}</Span>
                 <Span className="text-body-sm font-bold text-brand-700">{rupee(reorderTotal)}</Span>
               </Btn>
             </Card>
@@ -290,7 +315,7 @@ export function MedicineSearchScreen() {
   const result = useMedicineSearch({ text, filter, category })
   const found = result.data ?? []
   return (
-    <Screen background="bg-canvas" padBottom={false}>
+    <Screen background="bg-canvas" padBottom={false} safeBottom>
       <Div className="sticky z-30 bg-white" style={{ marginTop: -DEVICE.safeTop, paddingTop: DEVICE.safeTop, top: -DEVICE.safeTop }}>
         <ScreenHeader embedded title="Search medicines" subtitle={category} border={false} />
         <Div className="px-5 pb-3">
@@ -307,13 +332,29 @@ export function MedicineSearchScreen() {
         </Div>
       </Div>
 
-      <Div className="px-5 pb-[40px] pt-4">
-        <P className="mb-2.5 text-caption text-ink-400">
-          {plural(found.length, 'result')}{text.trim() ? ` for “${text.trim()}”` : ''}
-        </P>
+      <Div className="px-5 pb-6 pt-4">
+        {/* No count while the first results load ("0 results" over the placeholders). */}
+        {!result.isError && !result.isPending && (
+          <P className="mb-2.5 text-caption text-ink-400">
+            {plural(found.length, 'result')}{text.trim() ? ` for “${text.trim()}”` : ''}
+          </P>
+        )}
         <Div className="gap-2.5">
           {result.isPending ? (
             [0, 1, 2].map((i) => <Skeleton key={i} className="h-[112px] w-full" rounded={20} />)
+          ) : result.isError && !found.length ? (
+            <Div className="pt-6">
+              <StateBlock
+                icon={<AlertTriangle className="h-[30px] w-[30px]" strokeWidth={1.9} />}
+                title="We couldn’t load medicines"
+                body={errorMessage(result.error, 'Check your connection and try again.')}
+              />
+              <Div className="mt-5">
+                <Button variant="secondary" onClick={() => void result.refetch()}>
+                  Try again
+                </Button>
+              </Div>
+            </Div>
           ) : found.length ? (
             found.map((m) => <MedicineCard key={m.id} medicine={m} {...actions(m)} />)
           ) : (
@@ -346,6 +387,9 @@ function CartBar() {
     </StickyBar>
   )
 }
+// Pinned to the bottom of its Screen like the StickyBar it renders (not the end of the scrolling list).
+;(CartBar as any).overlay = true
+;(CartBar as any).footerBar = true
 
 /* ============================================= 30 — Medicine detail ======= */
 
@@ -353,13 +397,46 @@ export function MedicineDetailScreen() {
   const nav = useNav()
   const id: string = nav.params.id ?? (LIVE ? '' : 'm1')
   /* Live: the page's price, stock and details come from the server; this re-renders when they arrive. */
-  useMedicineDetail(id)
+  const detail = useMedicineDetail(id)
   useCatalog((s) => s.medicines)
   const m = getMedicine(id)
   const info = getMedicineDetail(m)
   const { memberPrice } = usePricing()
+  const inCart = useCart((s) => s.lines.find((l) => l.medicineId === id)?.qty ?? 0)
   const [qty, setQty] = React.useState(1)
-  const off = m.mrp ? Math.round(((m.mrp - m.price) / m.mrp) * 100) : 0
+  const off = m.mrp > m.price ? Math.round(((m.mrp - m.price) / m.mrp) * 100) : 0
+  const member = memberPrice(m.price, 'pharmacy')
+  // Struck through: the price before the member rate, else the MRP when there's a discount on it.
+  const was = member !== m.price ? m.price : off > 0 ? m.mrp : null
+  const room = Math.max(0, MAX_QTY_PER_ITEM - inCart)
+
+  // Live: not in the loaded catalogue yet (opened from a link), or the server doesn't have it.
+  if (LIVE && !m.id) {
+    return (
+      <Screen background="bg-canvas">
+        <ScreenHeader title="Medicine" />
+        <Div className="flex-1 justify-center px-5">
+          {detail.isError ? (
+            <StateBlock
+              icon={<Pill className="h-[30px] w-[30px]" strokeWidth={1.9} />}
+              title="We couldn’t open this medicine"
+              body={detail.error instanceof ServiceError && detail.error.code === 'not_found' ? 'It’s no longer sold on KDC+. Search for an alternative.' : 'Check your connection and try again.'}
+            />
+          ) : (
+            <Loader size="lg" label="Opening medicine…" />
+          )}
+          {detail.isError && (
+            <Div className="mt-6 gap-2.5">
+              {!(detail.error instanceof ServiceError && detail.error.code === 'not_found') && <Button onClick={() => void detail.refetch()}>Try again</Button>}
+              <Button variant="secondary" onClick={() => nav.navigate('medicine-search', { params: { q: '' } })}>
+                Search medicines
+              </Button>
+            </Div>
+          )}
+        </Div>
+      </Screen>
+    )
+  }
 
   return (
     <Screen background="bg-canvas" padBottom={false}>
@@ -383,13 +460,11 @@ export function MedicineDetailScreen() {
           <Div className="mt-4 flex-row items-end justify-between">
             <Div className="flex-row items-baseline gap-2">
               <Span className="font-display text-[26px] font-extrabold tabular-nums text-ink-900">
-                {rupee(memberPrice(m.price, 'pharmacy'))}
+                {rupee(member)}
               </Span>
-              <Span className="text-body text-ink-300 line-through">
-                {rupee(memberPrice(m.price, 'pharmacy') !== m.price ? m.price : m.mrp)}
-              </Span>
-              {memberPrice(m.price, 'pharmacy') !== m.price && <PlusTag size="xs" />}
-              <Span className="text-body-sm font-bold text-vital-600">{off}% off</Span>
+              {was !== null && <Span className="text-body text-ink-300 line-through">{rupee(was)}</Span>}
+              {member !== m.price && <PlusTag size="xs" />}
+              {off > 0 && <Span className="text-body-sm font-bold text-vital-600">{off}% off</Span>}
             </Div>
             <StatusBadge tone={m.inStock ? 'success' : 'critical'} dot>
               {m.inStock ? 'In stock' : 'Out of stock'}
@@ -405,17 +480,29 @@ export function MedicineDetailScreen() {
         </Div>
 
         <Div className="mt-3 gap-3 px-5">
-          <Card elevation="tile">
-            <P className="mb-1.5 text-title-sm text-ink-900">About this medicine</P>
-            <P className="text-body leading-[22px] text-ink-600">{info.about}</P>
-          </Card>
+          {(!LIVE || info.about) && (
+            <Card elevation="tile">
+              <P className="mb-1.5 text-title-sm text-ink-900">About this medicine</P>
+              <P className="text-body leading-[22px] text-ink-600">{info.about}</P>
+            </Card>
+          )}
 
           <Card elevation="tile">
             <P className="mb-2.5 text-title-sm text-ink-900">Key information</P>
             <KeyValue label="Composition" value={m.generic} />
             <KeyValue label="Manufacturer" value={m.brand} />
-            <KeyValue label="Storage" value="Below 30°C, dry place" />
-            <KeyValue label="Expiry" value="Mar 2028" />
+            {LIVE ? (
+              <>
+                {m.pack ? <KeyValue label="Pack" value={m.pack} /> : null}
+                {m.category ? <KeyValue label="Category" value={m.category} /> : null}
+                <KeyValue label="MRP" value={rupee(m.mrp || m.price)} />
+              </>
+            ) : (
+              <>
+                <KeyValue label="Storage" value="Below 30°C, dry place" />
+                <KeyValue label="Expiry" value="Mar 2028" />
+              </>
+            )}
           </Card>
 
           {m.rx && (
@@ -428,12 +515,12 @@ export function MedicineDetailScreen() {
           )}
 
           <Card elevation="tile">
-            <P className="mb-2 text-title-sm text-ink-900">Common side effects</P>
-            <Div className="flex-row flex-wrap gap-1.5">
+            {info.sideEffects.length > 0 && <P className="mb-2 text-title-sm text-ink-900">Common side effects</P>}
+            {info.sideEffects.length > 0 && <Div className="flex-row flex-wrap gap-1.5">
               {info.sideEffects.map((s) => (
                 <MetaChip key={s}>{s}</MetaChip>
               ))}
-            </Div>
+            </Div>}
             <P className="mt-3 text-caption leading-[17px] text-ink-400">
               This information is for guidance only and does not replace medical advice. Speak to your doctor before
               changing any medication.
@@ -444,17 +531,17 @@ export function MedicineDetailScreen() {
 
       <StickyBar>
         <Div className="flex-row items-center gap-3">
-          <Stepper value={qty} onChange={setQty} />
+          {m.inStock && room > 0 && <Stepper value={Math.min(qty, room)} onChange={setQty} max={room} />}
           <Button
             className="flex-1"
-            disabled={!m.inStock}
+            disabled={!m.inStock || room === 0}
             onClick={() => {
-              useCart.getState().add(m.id, qty)
+              useCart.getState().add(m.id, Math.min(qty, room))
               nav.navigate('cart')
             }}
             icon={<ShoppingCart className="h-[17px] w-[17px]" strokeWidth={2.2} />}
           >
-            Add to cart
+            {!m.inStock ? 'Out of stock' : room === 0 ? `${MAX_QTY_PER_ITEM} in cart (the most per order)` : inCart ? `Add ${Math.min(qty, room)} more` : 'Add to cart'}
           </Button>
         </Div>
       </StickyBar>
@@ -497,6 +584,10 @@ export function UploadScreen() {
   const finish = () => {
     const needsPrescription = !rxCoverage(lines, medicines, attached, prescription.medicines).covered
     const latest = completedUploads(uploads).at(-1)
+    if (uploads.some((u) => u.status === 'uploading')) {
+      showToast('Wait for your upload to finish', 'caution')
+      return
+    }
     if (latest && (uploadedHere || needsPrescription)) {
       useCart.getState().attachPrescription({ source: 'upload', label: latest.name, uploadId: latest.id })
     } else if (needsPrescription) {
@@ -571,6 +662,9 @@ export function UploadScreen() {
                       {u.size} ·{' '}
                       {u.status === 'done' ? 'Uploaded just now' : u.status === 'failed' ? 'Upload failed' : `Uploading ${Math.round(u.progress)}%`}
                     </P>
+                    {u.status === 'failed' && (
+                      <P className="text-caption text-critical-700">{u.error ?? 'Check your connection, remove it and try again.'}</P>
+                    )}
                     <Div className="mt-2">
                       <ProgressBar pct={u.progress} tone={u.status === 'done' ? 'success' : u.status === 'failed' ? 'caution' : 'brand'} />
                     </Div>
@@ -610,6 +704,68 @@ function useCartBill() {
   return { lines, subtotal, pricing, bill: pricing.bill(subtotal, 'pharmacy') }
 }
 
+/** Server quotes by cart contents, so the cart's quote is there at once on checkout. */
+const quotes = new Map<string, CartQuote>()
+const QUOTE_DEBOUNCE_MS = 400
+
+/**
+ * Live: the cart as the server prices it (patient/pharmacy/orders/quote), re-asked a moment after
+ * the lines change. Null while that's loading or when it can't be had (offline): the local
+ * estimate stands in meanwhile.
+ */
+function useCartQuote(lines: CartLine[]): CartQuote | null {
+  const key = lines.map((l) => `${l.medicineId}:${l.qty}`).join(',')
+  const [, setTick] = React.useState(0)
+  React.useEffect(() => {
+    if (!LIVE || !key) return
+    let live = true
+    const timer = setTimeout(() => {
+      quotePharmacyCart(key.split(',').map((x) => ({ medicineId: x.slice(0, x.lastIndexOf(':')), qty: Number(x.slice(x.lastIndexOf(':') + 1)) })))
+        .then((q) => {
+          quotes.set(key, q)
+          if (live) setTick((n) => n + 1)
+        })
+        .catch(() => undefined)
+    }, QUOTE_DEBOUNCE_MS)
+    return () => {
+      live = false
+      clearTimeout(timer)
+    }
+  }, [key])
+  return LIVE && key ? quotes.get(key) ?? null : null
+}
+
+/** The server's bill: item total, the KDC+ Plus saving, delivery, and the total it will charge. */
+function QuotedBill({ quote, count, totalLabel }: { quote: CartQuote; count: number; totalLabel: string }) {
+  const { bill } = quote
+  return (
+    <>
+      <KeyValue label={`Item total (${count})`} value={rupee(bill.subtotal)} />
+      {bill.memberSaving > 0 && <KeyValue label="KDC+ Plus saving" value={`− ${rupee(bill.memberSaving)}`} tone="success" />}
+      {bill.deliveryFee > 0 ? <KeyValue label="Delivery fee" value={rupee(bill.deliveryFee)} /> : <KeyValue label="Delivery fee" value="FREE" tone="success" />}
+      {bill.deliveryFee > 0 && quote.freeDeliveryAbove > 0 && bill.subtotal - bill.memberSaving < quote.freeDeliveryAbove && (
+        <P className="mt-1 text-caption text-brand-700">Add {rupee(Math.ceil(quote.freeDeliveryAbove - (bill.subtotal - bill.memberSaving)))} more for free delivery</P>
+      )}
+      <Divider className="my-2.5" />
+      <KeyValue label={totalLabel} value={rupee(bill.total)} strong />
+    </>
+  )
+}
+
+/** Lines the server can't sell as asked ("Only 2 left in stock"): left out of its bill, and placing would fail. */
+function QuoteProblems({ quote }: { quote: CartQuote | null }) {
+  if (!quote?.flagged.length) return null
+  const f = quote.flagged
+  return (
+    <Banner
+      tone="critical"
+      icon={<AlertTriangle className="h-[16px] w-[16px]" strokeWidth={2.2} />}
+      title={f.length === 1 ? `${f[0].name} can’t be ordered as it is` : `${f.length} medicines can’t be ordered as they are`}
+      body={`${f.map((l) => `${l.name}: ${l.problem}`).join('. ')}. Change the quantity or remove it to continue.`}
+    />
+  )
+}
+
 function useRxCoverage() {
   const lines = useCart((s) => s.lines)
   const attached = useCart((s) => s.prescription)
@@ -618,12 +774,35 @@ function useRxCoverage() {
   return { attached, ...rxCoverage(lines, medicines, attached, prescription.medicines) }
 }
 
+/**
+ * Live: the cart's medicines as the server has them now (price, stock), so the bill is what the
+ * order will be charged and a medicine that sold out since it was added is flagged before checkout.
+ */
+function useFreshCartMedicines() {
+  const codes = useCart((s) => s.lines.map((l) => l.medicineId).join(','))
+  React.useEffect(() => {
+    if (!LIVE || !codes) return
+    for (const code of codes.split(',')) void loadMedicine(code).catch(() => undefined)
+    // Once per visit (and when other medicines are added), not on every quantity change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+}
+
 export function CartScreen() {
   const nav = useNav()
   const { lines, subtotal, pricing, bill } = useCartBill()
   const coverage = useRxCoverage()
   const cart = useCart.getState()
-  const total = bill.total
+  const quote = useCartQuote(lines)
+  const total = quote ? quote.bill.total : bill.total
+  const saved = quote ? quote.bill.memberSaving : bill.discount
+  useFreshCartMedicines()
+  const medicines = useCatalog((s) => s.medicines)
+  const soldOut = lines.map((l) => medicines.find((m) => m.id === l.medicineId)).filter((m): m is Medicine => Boolean(m && !m.inStock))
+  // The server's flags for lines the catalogue still shows in stock (sold-out ones have their own banner).
+  const flagged = quote?.flagged.filter((f) => !soldOut.some((m) => m.id === f.medicineId)) ?? []
+  const reorder = coverage.attached?.source === 'kdc' ? coverage.attached : null
+  const notAdded = [...(reorder?.notFound ?? []), ...(reorder?.unavailable ?? [])]
 
   if (lines.length === 0) return <EmptyCartScreen />
 
@@ -653,6 +832,30 @@ export function CartScreen() {
             body={`Upload a prescription covering ${coverage.missing.map((m) => m.name).join(', ')} to continue.`}
             action="Upload"
             onAction={() => nav.navigate('rx-upload')}
+          />
+        )}
+
+        {soldOut.length > 0 && (
+          <Banner
+            tone="critical"
+            icon={<AlertTriangle className="h-[16px] w-[16px]" strokeWidth={2.2} />}
+            title={soldOut.length === 1 ? `${soldOut[0].name} is out of stock` : `${soldOut.length} medicines are out of stock`}
+            body="Remove it to continue. You can order it again when it’s back."
+          />
+        )}
+        <QuoteProblems quote={flagged.length ? { ...quote!, flagged } : null} />
+        {notAdded.length > 0 && (
+          <Banner
+            tone="caution"
+            icon={<Info className="h-[16px] w-[16px]" strokeWidth={2.2} />}
+            title={`Couldn’t add ${plural(notAdded.length, 'medicine')} from your prescription`}
+            body={[
+              reorder?.notFound?.length ? `Not sold on KDC+: ${reorder.notFound.join(', ')}.` : '',
+              reorder?.unavailable?.length ? `Out of stock: ${reorder.unavailable.join(', ')}.` : '',
+              'Search for an alternative, or ask your doctor.',
+            ].filter(Boolean).join(' ')}
+            action="Search"
+            onAction={() => nav.navigate('medicine-search', { params: { q: '' } })}
           />
         )}
 
@@ -704,15 +907,21 @@ export function CartScreen() {
 
         <Card elevation="tile">
           <P className="mb-1.5 text-title-sm text-ink-900">Bill summary</P>
-          <KeyValue label={`Item total (${lines.length})`} value={rupee(subtotal)} />
-          <MemberDiscountLine amount={subtotal} area="pharmacy" />
-          {LIVE ? (
-            <KeyValue label="Delivery fee" value="At checkout" />
+          {quote ? (
+            <QuotedBill quote={quote} count={lines.length} totalLabel="Total payable" />
           ) : (
-            <KeyValue label="Delivery fee" value="FREE" tone="success" />
+            <>
+              <KeyValue label={`Item total (${lines.length})`} value={rupee(subtotal)} />
+              <MemberDiscountLine amount={subtotal} area="pharmacy" />
+              {LIVE ? (
+                <KeyValue label="Delivery fee" value="At checkout" />
+              ) : (
+                <KeyValue label="Delivery fee" value="FREE" tone="success" />
+              )}
+              <Divider className="my-2.5" />
+              <KeyValue label={LIVE ? 'Total before delivery' : 'Total payable'} value={rupee(total)} strong />
+            </>
           )}
-          <Divider className="my-2.5" />
-          <KeyValue label={LIVE ? 'Total before delivery' : 'Total payable'} value={rupee(total)} strong />
         </Card>
 
         <Div className="flex-row items-center gap-3 rounded-card bg-white p-3.5 shadow-tile">
@@ -735,15 +944,19 @@ export function CartScreen() {
             <P className="text-caption text-ink-400">Total</P>
             <P className="font-display text-[21px] font-extrabold leading-none tabular-nums text-ink-900">{rupee(total)}</P>
           </Div>
-          {bill.discount > 0 && (
-            <Span className="text-caption font-semibold text-vital-700">Saved {rupee(bill.discount)}</Span>
+          {saved > 0 && (
+            <Span className="text-caption font-semibold text-vital-700">Saved {rupee(saved)}</Span>
           )}
         </Div>
         <Button
           onClick={() =>
-            coverage.covered
-              ? nav.navigate('pharmacy-checkout')
-              : showToast('Upload your prescription first', 'caution')
+            soldOut.length
+              ? showToast('Remove out-of-stock medicines first', 'caution', soldOut.map((m) => m.name).join(', '))
+              : flagged.length
+                ? showToast('Change or remove the flagged medicines first', 'caution', flagged.map((f) => `${f.name}: ${f.problem}`).join(', '))
+              : coverage.covered
+                ? nav.navigate('pharmacy-checkout')
+                : showToast('Upload your prescription first', 'caution')
           }
         >
           Proceed to checkout
@@ -757,27 +970,34 @@ export function CartScreen() {
 
 /**
  * Delivery windows as the server knows them (KDC_backend pharmacy/delivery-slots.ts). Today's are
- * offered only while at least an hour is left (time to pack and send; the server refuses later),
- * so tomorrow morning is always there. The order is tracked with the actual date.
+ * offered only until an hour before they start (time to pack and send; the server refuses later
+ * with a 422), so tomorrow morning is always there. "Today" is India's today, as on the server,
+ * whatever the phone's time zone. The order is tracked with the actual date.
  */
-const DELIVERY_WINDOWS: { value: string; day: string; time: string; endHour: number | null }[] = [
-  { value: 'Today, 2–5 PM', day: 'Today', time: '2–5 PM', endHour: 17 },
-  { value: 'Today, 5–8 PM', day: 'Today', time: '5–8 PM', endHour: 20 },
+const DELIVERY_WINDOWS: { value: string; day: string; time: string; startHour: number | null }[] = [
+  { value: 'Today, 2–5 PM', day: 'Today', time: '2–5 PM', startHour: 14 },
+  { value: 'Today, 5–8 PM', day: 'Today', time: '5–8 PM', startHour: 17 },
   // Sent as the original value, which every server version accepts; shown with the correct wording.
-  { value: 'Tomorrow, 9–12 PM', day: 'Tomorrow', time: '9 AM–12 PM', endHour: null },
+  { value: 'Tomorrow, 9–12 PM', day: 'Tomorrow', time: '9 AM–12 PM', startHour: null },
 ]
 const windowOf = (value: string) => DELIVERY_WINDOWS.find((w) => w.value === value)!
 const SLOT_CUTOFF_MS = 60 * 60_000
+/** India Standard Time, the server's clock for delivery windows (UTC+5:30, no daylight saving). */
+const IST_OFFSET_MS = 330 * 60_000
 
-export function openDeliverySlots(now: Date = new Date()): string[] {
-  return DELIVERY_WINDOWS.filter((w) => w.endHour === null || new Date(now).setHours(w.endHour, 0, 0, 0) - now.getTime() >= SLOT_CUTOFF_MS).map((w) => w.value)
+export function openDeliverySlots(now: Date = new Date(), leadMs = SLOT_CUTOFF_MS): string[] {
+  const ist = new Date(now.getTime() + IST_OFFSET_MS)
+  const startOf = (hour: number) => Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate(), hour) - IST_OFFSET_MS
+  return DELIVERY_WINDOWS.filter((w) => w.startHour === null || startOf(w.startHour) - now.getTime() >= Math.max(SLOT_CUTOFF_MS, leadMs)).map((w) => w.value)
 }
 
 export function CheckoutScreen() {
   const nav = useNav()
   const { lines, subtotal, bill } = useCartBill()
+  const quote = useCartQuote(lines)
   const delivery = LIVE ? pharmacyDelivery(bill.total, careRules.pharmacyDeliveryFee, careRules.pharmacyFreeDeliveryAbove) : { fee: 0, toFree: 0 }
-  const payable = bill.total + delivery.fee
+  // The server's total once it has priced the cart; the local estimate until then (or offline).
+  const payable = quote ? quote.bill.total : bill.total + delivery.fee
   const coverage = useRxCoverage()
   const addresses = useAddresses((s) => s.items)
   const selectedAddressId = useAddresses((s) => s.selectedId)
@@ -785,12 +1005,28 @@ export function CheckoutScreen() {
   const methods = usePayments((s) => s.methods)
   const selectedMethod = usePayments((s) => s.selectedMethodId)
   const selectMethod = usePayments((s) => s.select)
-  const slots = React.useMemo(() => openDeliverySlots(), [])
-  const [slot, setSlot] = React.useState(slots[0])
+  // Re-checked every half minute: a window that closes while the patient is on this screen goes, and
+  // a selection that has closed moves to the first open one (never one the server would refuse).
+  const clock = useNow(30_000)
+  const slots = openDeliverySlots(new Date(clock), (careRules.pharmacyPackLeadMinutes || 60) * 60_000)
+  const [chosenSlot, setSlot] = React.useState(slots[0])
+  const slot = slots.includes(chosenSlot) ? chosenSlot : slots[0]
+  const placing = React.useRef(0)
   const [addingAddress, setAddingAddress] = React.useState(false)
   const [checking, setChecking] = React.useState(false)
   const address = addresses.find((a) => a.id === selectedAddressId)
-  const cod = selectedMethod === CASH_ON_DELIVERY.id
+  // Live: cash on delivery only while the admin allows cash (config/public `payments.cash`).
+  const cashOn = useFeature('payments.cash')
+  // Live: online payment only while the server offers it (config/public `payments` isn't null).
+  const onlineOn = useOnlinePayments()
+  React.useEffect(() => {
+    if (!onlineOn && cashOn) selectMethod(CASH_ON_DELIVERY.id)
+  }, [onlineOn, cashOn, selectMethod])
+  const cod = cashOn && selectedMethod === CASH_ON_DELIVERY.id
+  // Live: whose medicines these are (a family member's id); '' is the account holder.
+  const family = useFamily((s) => s.members)
+  const [forMember, setForMember] = React.useState('')
+  const forMemberId = family.find((m) => m.id === forMember && !m.primary)?.id
 
   // Live: can medicines be delivered to each saved address's pincode? (A failed lookup stays
   // unknown; the server checks again when the order is placed.)
@@ -808,18 +1044,26 @@ export function CheckoutScreen() {
   const shownAddresses = blocked ? addresses : addresses.filter((a, i) => i < 2 || a.id === selectedAddressId)
 
   const placeOrder = async () => {
+    // One order per tap: a second tap while this one is starting (or just started) does nothing.
+    if (Date.now() - placing.current < 3000) return
+    placing.current = Date.now()
+    // Stopped before paying (no address, a pincode we don't serve): the next tap tries again at once.
+    const started = await startOrder().catch(() => false)
+    if (!started) placing.current = 0
+  }
+  const startOrder = async () => {
     if (!coverage.covered) {
       showToast('Upload your prescription first', 'caution')
       nav.navigate('rx-upload')
-      return
+      return false
     }
     if (!address) {
       showToast('Add a delivery address first', 'caution')
-      return
+      return false
     }
     if (blocked) {
       showToast(`We don’t deliver medicines to ${pin} yet`, 'critical', 'Choose another address or add a new one.')
-      return
+      return false
     }
     if (LIVE && pin) {
       // Ask again just before placing (delivery areas change); the server has the last word.
@@ -828,7 +1072,7 @@ export function CheckoutScreen() {
       setChecking(false)
       if (now && !now.ok) {
         showToast(`We don’t deliver medicines to ${pin} yet`, 'critical', 'Choose another address or add a new one.')
-        return
+        return false
       }
     }
     useCheckout.getState().start({
@@ -841,8 +1085,10 @@ export function CheckoutScreen() {
       slot,
       bill,
       itemCount: lines.length,
+      ...(LIVE && forMemberId ? { memberId: forMemberId } : {}),
     })
     nav.navigate('st-payment-processing')
+    return true
   }
   return (
     <Screen background="bg-canvas" padBottom={false}>
@@ -906,14 +1152,16 @@ export function CheckoutScreen() {
           </Div>
         </Div>
 
+        {LIVE && <MemberChoice members={family} selectedId={forMember} onSelect={setForMember} label="Medicines for" title="Whose medicines are these?" />}
+
         <Div>
           <SectionHeader title="Payment method" className="!px-0 pb-2.5" />
           <Div className="gap-2">
-            {/* Live: online payment goes through Razorpay Checkout, which offers the saved and other methods itself. */}
-            {(LIVE ? [PAY_ONLINE] : methods).map((p) => (
-              <PaymentMethodRow key={p.id} pm={p} selected={p.id === selectedMethod} onClick={() => selectMethod(p.id)} />
+            {/* Live: online payment goes through Cashfree checkout, which offers the saved and other methods itself. */}
+            {(LIVE ? (onlineOn || !cashOn ? [PAY_ONLINE] : []) : methods).map((p) => (
+              <PaymentMethodRow key={p.id} pm={p} selected={LIVE ? !cod : p.id === selectedMethod} onClick={() => selectMethod(p.id)} />
             ))}
-            <Btn
+            {cashOn && <Btn
               onPress={() => selectMethod(CASH_ON_DELIVERY.id)}
               className={`tap flex-row w-full items-center gap-3.5 rounded-tile bg-white p-3.5 ${
                 cod ? 'ring-[1.5px] ring-inset ring-brand-600' : 'ring-1 ring-inset ring-ink-100'
@@ -933,26 +1181,33 @@ export function CheckoutScreen() {
               >
                 {cod && <Span className="h-[7px] w-[7px] rounded-full bg-white" />}
               </Span>
-            </Btn>
+            </Btn>}
           </Div>
         </Div>
 
         <Card elevation="tile">
           <P className="mb-1.5 text-title-sm text-ink-900">Order summary</P>
-          <KeyValue label={`Item total (${lines.length})`} value={rupee(subtotal)} />
-          <MemberDiscountLine amount={subtotal} area="pharmacy" />
-          {delivery.fee > 0 ? (
-            <KeyValue label="Delivery fee" value={rupee(delivery.fee)} />
+          {quote ? (
+            // The server's own bill: what you see is what you pay.
+            <QuotedBill quote={quote} count={lines.length} totalLabel="Total payable" />
           ) : (
-            <KeyValue label="Delivery fee" value="FREE" tone="success" />
+            <>
+              <KeyValue label={`Item total (${lines.length})`} value={rupee(subtotal)} />
+              <MemberDiscountLine amount={subtotal} area="pharmacy" />
+              {delivery.fee > 0 ? (
+                <KeyValue label="Delivery fee" value={rupee(delivery.fee)} />
+              ) : (
+                <KeyValue label="Delivery fee" value="FREE" tone="success" />
+              )}
+              {delivery.toFree > 0 && (
+                <P className="mt-1 text-caption text-brand-700">Add {rupee(delivery.toFree)} more for free delivery</P>
+              )}
+              <Divider className="my-2.5" />
+              <KeyValue label="Total payable" value={rupee(payable)} strong />
+            </>
           )}
-          {delivery.toFree > 0 && (
-            <P className="mt-1 text-caption text-brand-700">Add {rupee(delivery.toFree)} more for free delivery</P>
-          )}
-          <Divider className="my-2.5" />
-          {/* The same total the server charges: what you see is what you pay. */}
-          <KeyValue label="Total payable" value={rupee(payable)} strong />
         </Card>
+        <QuoteProblems quote={quote} />
       </Div>
 
       <StickyBar>
@@ -969,6 +1224,12 @@ export function CheckoutScreen() {
 /* =========================================== 34 — Order tracking ========== */
 
 const NOW_REFRESH_MS = 5000
+/** How often an open order is re-read: often while it's on its way, less before, never once it's closed. */
+const TRACK_REFRESH_MS = { out: 10_000, active: 20_000 }
+const CLOSED_STATUSES = ['delivered', 'cancelled', 'returned']
+
+/** The five steps as the hero's stepper labels them (short; the timeline has the full names). */
+const trackLabels = (rx: boolean) => ['Placed', rx ? 'Rx verified' : 'Confirmed', 'Packed', 'On the way', 'Delivered']
 
 export function OrderTrackingScreen() {
   const nav = useNav()
@@ -976,47 +1237,93 @@ export function OrderTrackingScreen() {
   const orders = useOrders((s) => s.pharmacy)
   const now = useNow(NOW_REFRESH_MS)
   const code: string | undefined = nav.params.id
-  React.useEffect(() => {
-    // Live: the server's stage and status history, reloaded while the screen is open.
-    if (!LIVE || !code) return
-    const reload = () => void loadPharmacyOrder(code).then((o) => useOrders.getState().upsertPharmacy(o)).catch(() => undefined)
-    reload()
-    const timer = setInterval(reload, 20_000)
-    return () => clearInterval(timer)
-  }, [code])
   const order = pharmacyOrderById(orders, code)
+  // Live: the server's stage and status history, reloaded while the screen is open (and on pull).
+  const [loadError, setLoadError] = React.useState<unknown>(null)
+  const reload = React.useCallback(async () => {
+    if (!LIVE || !code) return
+    try {
+      useOrders.getState().upsertPharmacy(await loadPharmacyOrder(code))
+      setLoadError(null)
+    } catch (e) {
+      setLoadError(e)
+    }
+  }, [code])
+  const closed = CLOSED_STATUSES.includes(order.status ?? '')
+  const pollMs = order.status === 'out_for_delivery' ? TRACK_REFRESH_MS.out : TRACK_REFRESH_MS.active
+  React.useEffect(() => {
+    if (!LIVE || !code) return
+    void reload()
+    if (closed) return
+    const timer = setInterval(() => void reload(), pollMs)
+    return () => clearInterval(timer)
+  }, [code, reload, closed, pollMs])
   useAfterSalesRefresh(code, order.status)
   const stage = currentStage(order, now)
   const finished = stage >= 4
-  const riderInitials = order.rider.name.split(' ').filter(Boolean).map((p) => p[0]).join('').toUpperCase()
+  const riderInitials = order.rider.name.split(' ').filter(Boolean).map((p) => p[0]).join('').slice(0, 2).toUpperCase()
   const stageTime = (i: number) => order.stageTimes?.[i]
   /** Live: the rider couldn't deliver it; it goes out again or back to the pharmacy. */
   const failed = order.status === 'delivery_failed'
   const returned = order.status === 'returned'
+  const cancelled = Boolean(order.cancelled) && !returned
+  const closedEarly = Boolean(order.cancelled)
+  const rejected = isRxRejected(order)
+  const rejectionNote = rxRejectionNote(order.cancelReason)
   const out = order.status === 'out_for_delivery'
+  const unpaid = order.status === 'pending_payment'
+  const checkingRx = LIVE && awaitsRxCheck(order)
+  const cod = order.payment === 'Cash on delivery'
   const attempts = order.deliveryAttempts ?? []
+  /** Live: the patient can cancel it themselves until the pharmacy packs it. */
+  const cancellable = LIVE && canPatientCancel(order)
+  const [cancelling, setCancelling] = React.useState(false)
   const lastFail = lastFailedAttempt(attempts)
   const failReason = lastFail?.reason ?? 'the rider couldn’t complete it'
   const retryLeft = Math.max(0, MAX_DELIVERY_ATTEMPTS - attempts.length)
-  const stateFor = (i: number) => (failed && i === stage ? 'failed' : stageState(i, stage, finished))
+  // Live: reaching a status ticks its step and the next one is in progress (as on the lab tracker),
+  // except out for delivery: the rider is on the way, so "On the way" is the step in progress and
+  // "Delivered" waits for the delivery code. Demo keeps the blueprint's states.
+  const activeStep = out ? stage : stage + 1
+  const stateFor = (i: number): TimelineStep['state'] =>
+    failed && i === 3 ? 'failed' : LIVE ? (i < activeStep && !(unpaid && i === 0) ? 'done' : i === activeStep || (unpaid && i === 0) ? 'active' : 'pending') : stageState(i, stage, finished)
+  // A KDC+ fleet agent's number is never shared (mobile null): no Call, their agent code instead.
+  const riderMobile = order.rider.mobile?.trim() || null
+  const riderRole = riderMobile || !order.rider.agentCode ? 'Delivery partner' : `KDC+ agent ${order.rider.agentCode}`
+  const partnerName = order.partner && !order.partner.startsWith('a KDC+') ? order.partner : null
   const callRider = () => {
-    if (!LIVE) return showToast(`Calling ${order.rider.name}`, 'info', order.rider.mobile)
-    const digits = order.rider.mobile.replace(/\D/g, '').slice(-10)
-    Linking.openURL(`tel:+91${digits}`).catch(() => showToast('Calling isn’t available on this device', 'critical', order.rider.mobile))
+    if (!riderMobile) return
+    if (!LIVE) return showToast(`Calling ${order.rider.name}`, 'info', riderMobile)
+    const digits = riderMobile.replace(/\D/g, '').slice(-10)
+    Linking.openURL(`tel:+91${digits}`).catch(() => showToast('Calling isn’t available on this device', 'critical', riderMobile))
   }
   const orderAgain = () => {
     const cart = useCart.getState()
     order.lines.forEach((l) => cart.add(l.medicineId, l.qty))
     nav.navigate('cart')
   }
-  const paidNote = LIVE ? (order.payment === 'Cash on delivery' ? 'Cash on delivery' : order.paymentRequired ? 'Waiting for payment' : 'Payment received') : 'Payment received'
+  /** A rejected prescription: the same medicines back in the cart, and a new prescription for them. */
+  const uploadAgain = () => {
+    const cart = useCart.getState()
+    order.lines.forEach((l) => !cart.lines.some((c) => c.medicineId === l.medicineId) && cart.add(l.medicineId, l.qty))
+    nav.navigate('rx-upload')
+  }
+  const paidNote = LIVE ? (cod ? 'Cash on delivery' : order.paymentRequired ? 'Waiting for payment' : 'Payment received') : 'Payment received'
   const rxNote = LIVE
-    ? order.rxRequired ? 'Checked by our registered pharmacist' : 'No prescription needed'
+    ? !order.rxRequired
+      ? partnerName
+        ? `${partnerName} confirms your order`
+        : 'No prescription needed'
+      : order.rxVerified === false
+        ? `Being checked by the pharmacist${partnerName ? ` at ${partnerName}` : ''}`
+        : 'Checked by a registered pharmacist'
     : 'Reviewed by Dr. Nandini R., Registered Pharmacist'
-  const steps: TimelineStep[] = [
+  const windowText = order.eta ? deliveryWindowLabel(order.eta) : ''
+  const stepOneTitle = LIVE && !order.rxRequired ? 'Confirmed by pharmacy' : PHARMACY_STAGES[1]
+  const progress: TimelineStep[] = [
     { title: PHARMACY_STAGES[0], time: stageTime(0), body: `${paidNote} · ${order.id}`, state: stateFor(0) },
-    { title: PHARMACY_STAGES[1], time: stageTime(1), body: rxNote, state: stateFor(1) },
-    { title: PHARMACY_STAGES[2], time: stageTime(2), body: order.partner, state: stateFor(2) },
+    { title: stepOneTitle, time: stageTime(1), body: rxNote, state: stateFor(1) },
+    { title: PHARMACY_STAGES[2], time: stageTime(2), body: partnerName ? `At ${partnerName}` : order.partner, state: stateFor(2) },
     {
       title: failed ? 'Delivery attempt failed' : PHARMACY_STAGES[3],
       time: failed && lastFail?.endedAt ? when(lastFail.endedAt) : stageTime(3),
@@ -1024,57 +1331,223 @@ export function OrderTrackingScreen() {
         ? `We couldn’t deliver it: ${failReason}. ${retryLeft ? 'We’ll try again, or call you to arrange a better time.' : 'The pharmacy will call you about what happens next.'}`
         : order.rider.name ? `${order.rider.name} is on the way with your order` : 'A delivery partner brings your order',
       state: stateFor(3),
-      meta: stage === 3 && Boolean(order.rider.name) && (
-        <Div className="flex-row items-center gap-2.5 rounded-tile bg-white p-2.5 shadow-tile">
-          <Span className="flex-col h-[34px] w-[34px] shrink-0 items-center justify-center rounded-full bg-brand-50 text-body-sm font-bold text-brand-700">
-            {riderInitials}
-          </Span>
-          <Div className="min-w-0 flex-1">
-            <P className="truncate text-body-sm font-bold text-ink-900">{order.rider.name}</P>
-            <P className="truncate text-caption text-ink-400">Delivery partner</P>
-          </Div>
-          <IconButton size={34} tone="brand" label="Call rider" onClick={callRider}>
-            <Phone className="h-[15px] w-[15px]" strokeWidth={2.3} />
-          </IconButton>
-        </Div>
-      ),
     },
-    { title: PHARMACY_STAGES[4], time: stageTime(4), body: finished ? order.etaWhen : `Expected ${order.eta.replace('Today by ', 'by ')}`, state: stateFor(4) },
+    { title: PHARMACY_STAGES[4], time: stageTime(4), body: finished ? order.etaWhen : `Expected ${(LIVE ? windowText : order.eta).replace('Today by ', 'by ')}`, state: stateFor(4) },
   ]
+  // Closed early: the steps it reached, then how it ended.
+  const steps: TimelineStep[] = closedEarly
+    ? [
+        ...progress.slice(0, 4).filter((_, i) => i === 0 || stageTime(i)).map((st) => ({ ...st, state: 'done' as const })),
+        {
+          title: returned ? 'Returned to pharmacy' : rejected ? 'Prescription not accepted' : 'Order cancelled',
+          time: order.cancelledAt,
+          body: returned ? returnReason(order.cancelReason) ?? 'We couldn’t deliver it' : rejected ? rejectionNote ?? 'The pharmacist couldn’t accept the prescription' : order.cancelReason ?? undefined,
+          state: 'failed',
+        },
+      ]
+    : progress
+
+  const HeroIcon = closedEarly ? XCircle : failed ? AlertTriangle : finished ? BadgeCheck : out ? Truck : unpaid ? Hourglass : checkingRx ? ShieldCheck : Package
+  const caption = closedEarly ? (returned ? 'Returned' : 'Cancelled') : order.statusLabel ?? PHARMACY_STAGES[stage]
+  const title = rejected
+    ? 'Prescription not accepted'
+    : returned
+      ? 'Returned to the pharmacy'
+      : cancelled
+        ? 'Order cancelled'
+        : failed
+          ? 'Delivery attempt failed'
+          : finished
+            ? 'Delivered'
+            : unpaid
+              ? 'Waiting for your payment'
+              : stage === 3
+                ? 'On its way to you'
+                : stage === 2
+                  ? 'Packed and ready to go'
+                  : LIVE && stage < 1 && !partnerName
+                    ? 'Finding a pharmacy'
+                    : checkingRx
+                      ? 'Checking your prescription'
+                      : stage >= 1
+                        ? 'Being prepared'
+                        : 'Order placed'
+  const subtitle = closedEarly
+    ? order.cancelledAt
+      ? `${returned ? 'Returned' : 'Cancelled'} ${order.cancelledAt}`
+      : `Placed ${order.placed}`
+    : failed
+      ? `Attempt ${attempts.length || 1} of ${MAX_DELIVERY_ATTEMPTS} didn’t go through · ${retryLeft ? 'we’ll try again' : 'the pharmacy will call you'}`
+      : checkingRx
+        ? `Being checked by the pharmacist${partnerName ? ` at ${partnerName}` : ''}`
+        : order.etaWhen
+  const heroTone = closedEarly ? 'from-ink-600 to-ink-800' : failed ? 'from-caution-600 to-caution-700' : finished ? 'from-vital-600 to-vital-700' : 'from-brand-600 to-brand-900'
+  const labels = trackLabels(order.rxRequired !== false)
+  // The step in progress, as the tracker shows it (live: the one after the last completed step).
+  const current = LIVE && !finished ? Math.min(activeStep, labels.length - 1) : Math.min(stage, labels.length - 1)
+
+  // Live: the order hasn't loaded yet (a link or notification opened it), or it can't be found.
+  if (LIVE && !order.id) {
+    const gone = loadError instanceof ServiceError && (loadError.code === 'not_found' || loadError.code === 'forbidden')
+    return (
+      <Screen background="bg-canvas">
+        <ScreenHeader title="Track order" subtitle={code} />
+        <Div className="flex-1 justify-center px-5">
+          {loadError ? (
+            <>
+              <StateBlock
+                icon={<Package className="h-[30px] w-[30px]" strokeWidth={1.9} />}
+                title={gone ? 'We couldn’t find this order' : 'We couldn’t load this order'}
+                body={gone ? 'It may belong to another account. Your orders are all in the Orders tab.' : errorMessage(loadError, 'Check your connection and try again.')}
+              />
+              <Div className="mt-6 gap-2.5">
+                {!gone && <Button onClick={() => void reload()}>Try again</Button>}
+                <Button variant="secondary" onClick={() => nav.navigate('orders-home', { tab: 'orders' })}>
+                  Go to my orders
+                </Button>
+              </Div>
+            </>
+          ) : (
+            <Loader size="lg" label="Loading your order…" />
+          )}
+        </Div>
+      </Screen>
+    )
+  }
 
   return (
-    <Screen background="bg-canvas" padBottom={false}>
+    <Screen background="bg-canvas" padBottom={false} onRefresh={LIVE ? reload : undefined}>
       <ScreenHeader title="Track order" subtitle={order.id} />
 
       <Div className="flex-1 gap-4 px-5 pb-[112px] pt-4">
-        <Div className={`rounded-card p-4 shadow-card ${failed ? 'bg-caution-700' : returned ? 'bg-ink-700' : 'bg-brand-900'}`}>
+        {LIVE && order.paymentRequired && <PayNowCard code={order.id} amount={order.amount} holdExpiresAt={order.holdExpiresAt} what="order" />}
+
+        {/* Hero: where the order is now, with a labelled five-step tracker. */}
+        <Div className={`relative overflow-hidden rounded-card bg-gradient-to-br ${heroTone} p-5 shadow-card`}>
+          <Span className="pointer-events-none absolute -right-10 -top-12 h-[150px] w-[150px] rounded-full bg-white/10" />
+          <Span className="pointer-events-none absolute -bottom-14 -left-8 h-[120px] w-[120px] rounded-full bg-white/5" />
           <Div className="flex-row items-center gap-3.5">
-            <Span className="flex-col h-[44px] w-[44px] shrink-0 items-center justify-center rounded-tile bg-white/15 ring-1 ring-inset  ring-white/20">
-              {failed ? (
-                <AlertTriangle className="h-[20px] w-[20px] text-white" strokeWidth={2.1} />
-              ) : (
-                <Truck className="h-[20px] w-[20px] text-white" strokeWidth={2.1} />
-              )}
+            <Span className="flex-col h-[52px] w-[52px] shrink-0 items-center justify-center rounded-[16px] bg-white/20 ring-1 ring-inset ring-white/25">
+              <HeroIcon className="h-[24px] w-[24px] text-white" strokeWidth={2.1} />
             </Span>
             <Div className="min-w-0 flex-1">
-              <P className="text-title-sm text-white">{order.cancelled ? order.statusLabel : failed ? 'Delivery attempt failed' : finished ? 'Delivered' : order.etaWhen}</P>
-              <P className="mt-0.5 text-body-sm text-white/65">{plural(order.lines.length, 'item')} · {rupee(order.trackedTotal ?? order.amount)}</P>
+              <P className="text-[11px] font-bold uppercase tracking-[.1em] text-white/60">{caption}</P>
+              <P className="mt-0.5 text-title-md text-white">{title}</P>
+              <P className="mt-0.5 text-body-sm text-white/70">{subtitle}</P>
             </Div>
           </Div>
-          <Div className="mt-3.5 flex-row items-center gap-1.5">
-            {[1, 2, 3, 4, 5].map((i) => (
-              <Span key={i} className={`h-[4px] flex-1 rounded-full ${i <= stage + 1 ? 'bg-white/90' : 'bg-white/25'}`} />
-            ))}
+
+          {!closedEarly && (
+            <Div className="mt-5 flex-row items-start" accessibilityLabel={`Step ${current + 1} of 5 · ${labels[current]}`}>
+              {labels.map((label, i) => {
+                const st = stateFor(i)
+                const next = i < labels.length - 1 ? stateFor(i + 1) : 'pending'
+                return (
+                  <Div key={label} className="flex-1 items-center">
+                    <Div className="w-full flex-row items-center">
+                      <Span className={`h-[2px] flex-1 ${i === 0 ? 'bg-transparent' : st !== 'pending' ? 'bg-white/80' : 'bg-white/25'}`} />
+                      <Span
+                        className={`flex-col h-[22px] w-[22px] items-center justify-center rounded-full ${
+                          st === 'done' ? 'bg-white' : st === 'failed' ? 'bg-white ring-2 ring-white' : st === 'active' ? 'bg-white/25 ring-2 ring-white' : 'bg-white/15'
+                        }`}
+                      >
+                        {st === 'done' ? (
+                          <Check className="h-[12px] w-[12px] text-brand-700" strokeWidth={3.4} />
+                        ) : st === 'failed' ? (
+                          <X className="h-[12px] w-[12px] text-caution-700" strokeWidth={3.4} />
+                        ) : (
+                          <Span className={`h-[6px] w-[6px] rounded-full ${st === 'active' ? 'bg-white' : 'bg-white/40'}`} />
+                        )}
+                      </Span>
+                      <Span className={`h-[2px] flex-1 ${i === labels.length - 1 ? 'bg-transparent' : next !== 'pending' ? 'bg-white/80' : 'bg-white/25'}`} />
+                    </Div>
+                    <P className={`mt-1.5 text-center text-[10.5px] leading-[13px] ${st === 'pending' ? 'text-white/45' : 'font-semibold text-white'}`}>{label}</P>
+                  </Div>
+                )
+              })}
+            </Div>
+          )}
+          {!closedEarly && !failed && !finished && (
+            <P className="mt-3 text-caption text-white/60">{`Step ${current + 1} of 5 · ${labels[current]}`}</P>
+          )}
+
+          <Div className="mt-4 flex-row flex-wrap gap-2">
+            {windowText && !closedEarly && !finished ? (
+              <Span className="flex-row items-center gap-1.5 rounded-chip bg-white/15 px-3 py-1.5">
+                <CalendarDays className="h-[13px] w-[13px] text-white/85" strokeWidth={2.2} />
+                <Span className="text-caption font-semibold text-white">{windowText}</Span>
+              </Span>
+            ) : null}
+            <Span className="flex-row items-center gap-1.5 rounded-chip bg-white/15 px-3 py-1.5">
+              <Package className="h-[13px] w-[13px] text-white/85" strokeWidth={2.2} />
+              <Span className="text-caption font-semibold text-white">{plural(order.lines.length, 'item')} · {rupee(order.trackedTotal ?? order.amount)}</Span>
+            </Span>
+            <Span className="flex-row items-center gap-1.5 rounded-chip bg-white/15 px-3 py-1.5">
+              {cod ? <Banknote className="h-[13px] w-[13px] text-white/85" strokeWidth={2.2} /> : <CreditCard className="h-[13px] w-[13px] text-white/85" strokeWidth={2.2} />}
+              <Span className="text-caption font-semibold text-white">{cod ? 'Cash on delivery' : order.paymentRequired ? 'Payment pending' : 'Paid online'}</Span>
+            </Span>
           </Div>
-          <P className="mt-2 text-caption text-white/60">
-            {failed
-              ? `Attempt ${attempts.length || 1} of ${MAX_DELIVERY_ATTEMPTS} didn’t go through · ${retryLeft ? 'we’ll try again' : 'the pharmacy will call you'}`
-              : `Step ${stage + 1} of 5 · ${PHARMACY_STAGES[stage]}`}
-          </P>
         </Div>
 
-        <OrderChangeCard code={order.id} status={order.status} cod={order.payment === 'Cash on delivery'} />
+        {/* Closed before delivery: why, and what happens to the money and the medicines. */}
+        {LIVE && cancelled ? (
+          <Card elevation="tile" className={rejected ? 'ring-1 ring-inset ring-critical-100' : ''}>
+            <Div className="flex-row items-start gap-3">
+              <Span className="flex-col h-[36px] w-[36px] shrink-0 items-center justify-center rounded-[11px] bg-critical-50">
+                {rejected ? <FileText className="h-[17px] w-[17px] text-critical-600" strokeWidth={2.2} /> : <XCircle className="h-[17px] w-[17px] text-critical-600" strokeWidth={2.2} />}
+              </Span>
+              <Div className="min-w-0 flex-1">
+                <P className="text-title-sm text-ink-900">{rejected ? 'Your prescription wasn’t accepted' : 'This order was cancelled'}</P>
+                <P className="mt-1 text-body-sm leading-[19px] text-ink-600">
+                  {rejected
+                    ? `The pharmacist${partnerName ? ` at ${partnerName}` : ''} couldn’t accept it${rejectionNote ? `: ${rejectionNote}` : ''}. Your order was cancelled.`
+                    : order.cancelReason
+                      ? `Reason: ${order.cancelReason}.`
+                      : 'Your order was cancelled.'}{' '}
+                  {order.refundAmount
+                    ? `${rupee(order.refundAmount)} is being refunded to your original payment method; it usually arrives in 5–7 working days.`
+                    : cod
+                      ? 'It was cash on delivery, so nothing was charged.'
+                      : 'Nothing was charged.'}
+                </P>
+              </Div>
+            </Div>
+            <Div className="mt-3.5">
+              {rejected ? (
+                <Button onClick={uploadAgain} icon={<Upload className="h-[16px] w-[16px]" strokeWidth={2.2} />}>
+                  Upload a new prescription
+                </Button>
+              ) : (
+                <Button variant="secondary" onClick={orderAgain}>
+                  Order again
+                </Button>
+              )}
+            </Div>
+          </Card>
+        ) : null}
 
+        {returned ? (
+          <Card elevation="tile">
+            <P className="text-title-sm text-ink-900">Your order went back to the pharmacy</P>
+            <P className="mt-1 text-body-sm leading-[19px] text-ink-600">
+              We couldn’t deliver it{returnReason(order.cancelReason) ? `: ${returnReason(order.cancelReason)}` : ''}, so the order was cancelled.{' '}
+              {order.refundAmount
+                ? `${rupee(order.refundAmount)} is being refunded to your original payment method; it usually arrives in 5–7 working days.`
+                : cod
+                  ? 'It was cash on delivery, so nothing was charged.'
+                  : 'Nothing was charged.'}
+            </P>
+            <Div className="mt-3">
+              <Button variant="secondary" onClick={orderAgain}>
+                Order again
+              </Button>
+            </Div>
+          </Card>
+        ) : null}
+
+        <OrderChangeCard code={order.id} status={order.status} cod={cod} />
+
+        {/* The code the rider asks for at the door: big, near the top, while it's on the way. */}
         {out && order.deliveryOtp ? <DeliveryCodeCard code={order.deliveryOtp} /> : null}
         {out && order.deliveryCodeLocked ? (
           <Banner
@@ -1086,6 +1559,44 @@ export function OrderTrackingScreen() {
             onAction={() => nav.navigate('help')}
           />
         ) : null}
+
+        {/* Who has it: the rider while it's on the way, the pharmacy before that. */}
+        {stage === 3 && !failed && order.rider.name ? (
+          <Card elevation="tile">
+            <Div className="flex-row items-center gap-3.5">
+              <Span className="flex-col h-[48px] w-[48px] shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-brand-500 to-brand-700">
+                <Span className="text-body font-bold text-white">{riderInitials}</Span>
+              </Span>
+              <Div className="min-w-0 flex-1">
+                <P className="truncate text-title-sm text-ink-900">{order.rider.name}</P>
+                <P className="truncate text-caption text-ink-500">{riderRole}</P>
+                {partnerName ? <P className="truncate text-caption text-ink-400">From {partnerName}</P> : null}
+              </Div>
+              <Span className="rounded-chip bg-caution-50 px-2.5 py-1 text-caption font-bold text-caution-700">On the way</Span>
+              {riderMobile && (
+                <IconButton size={36} tone="brand" label="Call rider" onClick={callRider}>
+                  <Phone className="h-[15px] w-[15px]" strokeWidth={2.3} />
+                </IconButton>
+              )}
+            </Div>
+          </Card>
+        ) : LIVE && partnerName && !closedEarly && !finished ? (
+          <Card elevation="tile">
+            <Div className="flex-row items-center gap-3.5">
+              <Span className="flex-col h-[48px] w-[48px] shrink-0 items-center justify-center rounded-[14px] bg-brand-50">
+                <Building2 className="h-[22px] w-[22px] text-brand-600" strokeWidth={2.1} />
+              </Span>
+              <Div className="min-w-0 flex-1">
+                <P className="truncate text-title-sm text-ink-900">{partnerName}</P>
+                <P className="truncate text-caption text-ink-500">{order.partnerLocality ? `Partner pharmacy · ${order.partnerLocality}` : 'Your partner pharmacy'}</P>
+              </Div>
+              <Span className={`rounded-chip px-2.5 py-1 text-caption font-bold ${checkingRx ? 'bg-caution-50 text-caution-700' : 'bg-brand-50 text-brand-700'}`}>
+                {checkingRx ? 'Checking Rx' : order.status === 'packed' ? 'Packed' : failed ? 'Retrying' : 'Preparing'}
+              </Span>
+            </Div>
+          </Card>
+        ) : null}
+
         {failed ? (
           <Banner
             tone="caution"
@@ -1100,47 +1611,38 @@ export function OrderTrackingScreen() {
             onAction={() => nav.navigate('help')}
           />
         ) : null}
-        {returned ? (
-          <Card elevation="tile">
-            <P className="text-title-sm text-ink-900">Your order went back to the pharmacy</P>
-            <P className="mt-1 text-body-sm leading-[19px] text-ink-600">
-              We couldn’t deliver it{returnReason(order.cancelReason) ? `: ${returnReason(order.cancelReason)}` : ''}, so the order was cancelled.{' '}
-              {order.refundAmount
-                ? `${rupee(order.refundAmount)} is being refunded to your original payment method; it usually arrives in 5–7 working days.`
-                : order.payment === 'Cash on delivery'
-                  ? 'It was cash on delivery, so nothing was charged.'
-                  : 'Nothing was charged.'}
-            </P>
-            <Div className="mt-3">
-              <Button variant="secondary" onClick={orderAgain}>
-                Order again
-              </Button>
-            </Div>
-          </Card>
-        ) : null}
 
         <Card elevation="tile">
+          <P className="mb-3.5 text-[11px] font-bold uppercase tracking-[.1em] text-ink-500">Progress</P>
           <Timeline steps={steps} />
         </Card>
 
         {attempts.length > 1 || lastFail ? <DeliveryAttemptsCard attempts={attempts} /> : null}
 
         <Card elevation="tile">
-          <P className="mb-2.5 text-title-sm text-ink-900">Delivery details</P>
-          <Div className="flex-row items-start gap-2.5">
-            <MapPin className="mt-[2px] h-[15px] w-[15px] shrink-0 text-ink-400" strokeWidth={2.2} />
-            <P className="text-body-sm leading-[19px] text-ink-600">{order.address}</P>
-          </Div>
-          <Divider className="my-3" />
-          <Div className="flex-row items-start gap-2.5">
-            <Package className="mt-[2px] h-[15px] w-[15px] shrink-0 text-ink-400" strokeWidth={2.2} />
-            <P className="text-body-sm leading-[19px] text-ink-600">Dispatched from {order.partner}</P>
-          </Div>
+          <P className="mb-1 text-[11px] font-bold uppercase tracking-[.1em] text-ink-500">Delivery details</P>
+          {[
+            { Icon: MapPin, label: 'Delivery address', value: order.address },
+            ...(windowText && !closedEarly ? [{ Icon: CalendarDays, label: 'Delivery window', value: windowText }] : []),
+            { Icon: Building2, label: 'Pharmacy', value: partnerName ? [partnerName, order.partnerLocality && !partnerName.toLowerCase().includes(order.partnerLocality.toLowerCase()) ? order.partnerLocality : null].filter(Boolean).join(' · ') : LIVE ? 'Assigned to a KDC+ partner pharmacy shortly' : order.partner },
+          ]
+            .filter((row) => row.value)
+            .map((row, i, rows) => (
+              <Div key={row.label} className={`flex-row items-start gap-3 py-3 ${i < rows.length - 1 ? 'border-b border-ink-100' : ''}`}>
+                <Span className="flex-col h-[34px] w-[34px] shrink-0 items-center justify-center rounded-[10px] bg-ink-50">
+                  <row.Icon className="h-[16px] w-[16px] text-ink-500" strokeWidth={2.1} />
+                </Span>
+                <Div className="min-w-0 flex-1">
+                  <P className="text-caption text-ink-400">{row.label}</P>
+                  <P className="mt-0.5 text-body-sm font-semibold leading-[19px] text-ink-900">{row.value}</P>
+                </Div>
+              </Div>
+            ))}
         </Card>
 
         <Card elevation="tile" padded={false}>
           <Div className="p-4">
-            <P className="mb-2.5 text-title-sm text-ink-900">Items in this order</P>
+            <P className="mb-2.5 text-[11px] font-bold uppercase tracking-[.1em] text-ink-500">Items in this order</P>
             <Div className="gap-2.5">
               {order.lines.map((l) => {
                 const m = getMedicine(l.medicineId)
@@ -1156,10 +1658,18 @@ export function OrderTrackingScreen() {
                 )
               })}
             </Div>
+            {order.bill ? (
+              <Div className="mt-3 border-t border-ink-100 pt-2">
+                <KeyValue label="Item total" value={rupee(order.bill.subtotal)} />
+                {order.bill.memberSaving > 0 && <KeyValue label="Member saving" value={`− ${rupee(order.bill.memberSaving)}`} tone="success" />}
+                <KeyValue label="Delivery fee" value={order.bill.deliveryFee > 0 ? rupee(order.bill.deliveryFee) : 'FREE'} tone={order.bill.deliveryFee > 0 ? 'default' : 'success'} />
+                <KeyValue label={cod && !finished ? 'To pay on delivery' : 'Total'} value={rupee(order.bill.total)} strong />
+              </Div>
+            ) : null}
           </Div>
-          {/* Live: invoices are issued on the server; opening the PDF needs a file viewer the app doesn't have yet. */}
-          {!LIVE && <Btn
-            onPress={() => setSaved(true)}
+          {/* Live: the server issues the invoice once the order is delivered (flows/files.ts opens it). */}
+          {(!LIVE || order.status === 'delivered' || returned) && <Btn
+            onPress={() => (LIVE ? void openInvoiceFor(order.id) : setSaved(true))}
             className="tap flex-row w-full items-center justify-center gap-2 border-t border-ink-100 py-3 text-body-sm font-semibold text-brand-600"
           >
             Download invoice
@@ -1167,6 +1677,25 @@ export function OrderTrackingScreen() {
         </Card>
 
         <OrderReturnsCard code={order.id} status={order.status} lines={order.lines} />
+
+        {cancellable && (
+          <Button variant="secondary" onClick={() => setCancelling(true)} icon={<XCircle className="h-[16px] w-[16px]" strokeWidth={2.2} />}>
+            Cancel order
+          </Button>
+        )}
+
+        <Btn onPress={() => nav.navigate('help')} accessibilityLabel="Get help with this order" className="tap flex-row items-center gap-3 rounded-card bg-white px-4 py-3.5 shadow-tile">
+          <Span className="flex-col h-[34px] w-[34px] shrink-0 items-center justify-center rounded-[10px] bg-brand-50">
+            <LifeBuoy className="h-[16px] w-[16px] text-brand-600" strokeWidth={2.2} />
+          </Span>
+          <Div className="min-w-0 flex-1 items-start">
+            <P className="text-left text-body-sm font-bold text-ink-900">Need help with this order?</P>
+            <P className="text-left text-caption text-ink-500">
+              {!closed && !out && !failed && !cancellable ? 'To change or cancel it, chat or call KDC+ support' : 'Chat or call KDC+ support'}
+            </P>
+          </Div>
+          <ChevronRight className="h-[17px] w-[17px] shrink-0 text-ink-300" strokeWidth={2.4} />
+        </Btn>
       </Div>
 
       {saved && (
@@ -1175,10 +1704,113 @@ export function OrderTrackingScreen() {
         </Div>
       )}
 
+      {LIVE && (
+        <CancelOrderSheet
+          visible={cancelling}
+          onClose={() => setCancelling(false)}
+          code={order.id}
+          refund={!cod && !order.paymentRequired && order.status !== 'pending_payment' ? order.bill?.total ?? order.amount : 0}
+        />
+      )}
+
       <BottomNav active="orders" />
     </Screen>
   )
 }
+
+/**
+ * "Cancel order?": an optional reason, what happens to the money, then the server cancels it (before
+ * packing only). Once packed it answers 409 with its message, shown here with a way to KDC+ support.
+ */
+function CancelOrderSheet({ visible, onClose, code, refund }: { visible: boolean; onClose: () => void; code: string; refund: number }) {
+  const nav = useNav()
+  const [reason, setReason] = React.useState<(typeof CANCEL_REASONS)[number] | null>(null)
+  const [other, setOther] = React.useState('')
+  const [busy, setBusy] = React.useState(false)
+  const [refused, setRefused] = React.useState<string | null>(null)
+  const close = () => {
+    if (busy) return
+    setRefused(null)
+    onClose()
+  }
+  const cancel = async () => {
+    if (busy) return
+    setBusy(true)
+    try {
+      const said = reason === 'Other' ? other.trim() : reason ?? undefined
+      const order = await cancelPharmacyOrder(code, said)
+      useOrders.getState().upsertPharmacy(order)
+      showToast('Order cancelled', 'success', order.refundAmount ? `${rupee(order.refundAmount)} is being refunded to your original payment method.` : 'Nothing has been charged.')
+      setBusy(false)
+      onClose()
+    } catch (e) {
+      setBusy(false)
+      if (e instanceof ServiceError && e.code === 'conflict') setRefused(e.message)
+      else showToast(errorMessage(e, 'We couldn’t cancel your order. Please try again.'), 'critical')
+      reloadOrder(code)
+    }
+  }
+  return (
+    <SheetModal
+      visible={visible}
+      onClose={close}
+      title="Cancel this order?"
+      subtitle={refund > 0 ? `${rupee(refund)} will be refunded to your original payment method` : 'Nothing has been charged'}
+      footer={
+        refused ? (
+          <Button variant="secondary" onClick={close}>
+            Close
+          </Button>
+        ) : (
+          <Button variant="danger" loading={busy} onClick={() => void cancel()}>
+            Yes, cancel order
+          </Button>
+        )
+      }
+    >
+      {refused ? (
+        <Banner
+          tone="caution"
+          icon={<AlertTriangle className="h-[16px] w-[16px] text-caution-700" strokeWidth={2.2} />}
+          title="This order can’t be cancelled in the app"
+          body={refused}
+          action="Help"
+          onAction={() => {
+            setRefused(null)
+            onClose()
+            nav.navigate('help')
+          }}
+        />
+      ) : (
+        <Div className="gap-3.5">
+          <P className="text-body-sm leading-[19px] text-ink-600">
+            {refund > 0
+              ? `The pharmacy is told to stop, and ${rupee(refund)} goes back to your original payment method in full (usually 5–7 working days).`
+              : 'The pharmacy is told to stop. Nothing has been charged, so there’s nothing to refund.'}
+          </P>
+          <Div>
+            <P className="mb-2 text-caption font-semibold text-ink-500">Why are you cancelling? (optional)</P>
+            <Div className="flex-row flex-wrap gap-2">
+              {CANCEL_REASONS.map((r) => (
+                <FilterChip key={r} active={reason === r} onClick={() => setReason((v) => (v === r ? null : r))}>
+                  {r}
+                </FilterChip>
+              ))}
+            </Div>
+          </Div>
+          {reason === 'Other' && (
+            <Field label="Tell us more (optional)">
+              <TextArea value={other} onChangeText={setOther} maxLength={255} placeholder="e.g. The doctor changed my medicines" />
+            </Field>
+          )}
+        </Div>
+      )}
+    </SheetModal>
+  )
+}
+
+/** A stored delivery window as the hero says it ("Tomorrow · 9 AM–12 PM"); live orders carry the dated label. */
+const deliveryWindowLabel = (eta: string) => (LIVE ? deliveryWindow(eta) : eta)
 
 /** A server timestamp as the tracking steps show it ("25 Nov 2026, 5:30 PM", IST). */
 const when = (at: string) => `${atToDay(at)}, ${atToTime(at)}`
@@ -1186,16 +1818,20 @@ const when = (at: string) => `${atToDay(at)}, ${atToTime(at)}`
 /** Out for delivery: the 4-digit code the patient gives the rider at the door. */
 function DeliveryCodeCard({ code }: { code: string }) {
   return (
-    <Card elevation="card" className="border border-brand-100">
-      <P className="text-caption font-bold uppercase tracking-[.08em] text-brand-700">Delivery code</P>
-      <Div className="mt-2.5 flex-row gap-2" accessibilityLabel={`Delivery code ${code.split('').join(' ')}`} testID="delivery-code">
+    <Card elevation="tile" className="ring-[1.5px] ring-inset ring-brand-200">
+      <Div className="flex-row items-center gap-2">
+        <KeyRound className="h-[16px] w-[16px] text-brand-600" strokeWidth={2.3} />
+        <P className="text-title-sm text-ink-900">Delivery code</P>
+      </Div>
+      <Div className="mt-3.5 flex-row justify-center gap-2.5" accessible accessibilityLabel={`Delivery code ${code.split('').join(' ')}`} testID="delivery-code">
         {code.split('').map((d, i) => (
-          <Span key={i} className="flex-col h-[56px] w-[48px] items-center justify-center rounded-tile bg-brand-50 text-[28px] font-bold tabular-nums text-brand-900">
+          <Span key={i} className="flex-col h-[58px] w-[50px] items-center justify-center rounded-[14px] bg-brand-50 text-[28px] font-extrabold tabular-nums text-brand-800 ring-1 ring-inset ring-brand-200">
             {d}
           </Span>
         ))}
       </Div>
-      <P className="mt-3 text-body-sm leading-[19px] text-ink-600">Share this code with the delivery partner only when you receive your order.</P>
+      <P className="mt-3.5 text-center text-body-sm leading-[19px] text-ink-600">Share this code with the delivery partner only when you receive your order.</P>
+      <P className="mt-1.5 text-center text-caption text-ink-400">KDC+ never asks for it by phone or message.</P>
     </Card>
   )
 }
@@ -1640,7 +2276,7 @@ function ReturnSheet({ code, lines, left, onClose }: { code: string; lines: { me
                 ))}
                 {Array.from({ length: uploading }, (_, i) => (
                   <Div key={`u${i}`} className="flex-col h-[64px] w-[64px] items-center justify-center rounded-tile bg-ink-50">
-                    <P className="text-caption text-ink-400">Uploading…</P>
+                    <Loader size="sm" />
                   </Div>
                 ))}
               </Div>

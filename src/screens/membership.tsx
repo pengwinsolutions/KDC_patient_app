@@ -201,7 +201,7 @@ export function MembershipCheckoutScreen() {
   const nav = useNav()
   const membership = useMembership()
   const savedMethods = usePayments((s) => s.methods)
-  // Live: one way to pay, Razorpay Checkout (UPI, cards, net banking, wallets).
+  // Live: one way to pay, Cashfree checkout (UPI, cards, net banking, wallets).
   const methods = LIVE ? [PAY_ONLINE] : savedMethods
   const selectedMethod = usePayments((s) => (LIVE ? PAY_ONLINE.id : s.selectedMethodId))
   const selectMethod = usePayments((s) => s.select)
@@ -537,6 +537,7 @@ export function MembershipManageScreen() {
           tone="caution"
           icon={<CalendarClock className="h-[26px] w-[26px]" strokeWidth={2} />}
           title="End KDC+ Plus now?"
+          onClose={() => setConfirmingStop(false)}
           body={`Your subscriber price stops today instead of on ${membership.renews}, and prices return to normal. There’s no refund for the days left. Your savings history stays. This can’t be undone.`}
           actions={
             <>

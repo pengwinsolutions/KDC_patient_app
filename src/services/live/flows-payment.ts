@@ -1,6 +1,6 @@
 /**
  * Live checkout. The server decides: the purchase is created first (it holds the slot or the stock
- * and prices it), then paid through Razorpay Checkout, then the stores reload from the server.
+ * and prices it), then paid through Cashfree checkout, then the stores reload from the server.
  * The amount charged is the hold's own total, never the app's bill.
  *
  * The hold is kept with the payment in flight (flows/payment.ts → useCheckout), so retrying after a
@@ -8,6 +8,7 @@
  */
 import type { PaymentIntent, PaymentOutcome } from '../../flows/payment'
 import { CASH_ON_DELIVERY, usePayments } from '../../store/payments'
+import { cashAllowed } from '../../store/appConfig'
 import { ServiceError } from '../errors'
 import { paidLater, payFor } from './checkout'
 import type { Hold } from './holds'
@@ -16,13 +17,14 @@ import { syncOne } from './sync'
 import { isNotServiceable } from './serviceability'
 
 /** Membership: POST /patient/membership {planCode} (or the hold already waiting for that plan). */
-export async function holdMembership(intent: Extract<PaymentIntent, { kind: 'membership' }>): Promise<Hold> {
-  const held = await buyHold(intent.planId)
+export async function holdMembership(intent: Extract<PaymentIntent, { kind: 'membership' }>, idempotencyKey?: string): Promise<Hold> {
+  const held = await buyHold(intent.planId, idempotencyKey)
   return { purposeCode: held.code, amount: held.total, online: true, screen: 'membership-success', sync: ['membership'] }
 }
 
-/** Whether the patient chose to pay now (Razorpay) rather than at the door. */
-export const paysOnline = () => usePayments.getState().selectedMethodId !== CASH_ON_DELIVERY.id
+/** Whether the patient chose to pay now (Cashfree) rather than at the door. */
+/** Cash (on delivery, at collection) only while the admin allows it; otherwise online. */
+export const paysOnline = () => usePayments.getState().selectedMethodId !== CASH_ON_DELIVERY.id || !cashAllowed()
 
 /** What identifies one purchase: the same intent and way of paying reuses its hold. */
 export function purchaseKey(intent: PaymentIntent, online: boolean): string {
@@ -30,36 +32,62 @@ export function purchaseKey(intent: PaymentIntent, online: boolean): string {
     case 'consultation':
       return JSON.stringify(['c', intent.doctorId, intent.mode, intent.date, intent.time, intent.patientLabel])
     case 'diagnostic':
-      return JSON.stringify(['d', intent.testId, intent.labId, intent.method, intent.date, intent.time, intent.address, online])
+      return JSON.stringify(['d', intent.testId, intent.labId, intent.method, intent.date, intent.time, intent.address, online, intent.memberId ?? null])
     case 'pharmacy':
-      return JSON.stringify(['p', intent.lines.map((l) => [l.medicineId, l.qty]), intent.address, intent.slot, online])
+      return JSON.stringify(['p', intent.lines.map((l) => [l.medicineId, l.qty]), intent.address, intent.slot, online, intent.memberId ?? null])
     case 'membership':
       return JSON.stringify(['m', intent.planId])
   }
 }
 
-export function createHold(intent: PaymentIntent, online: boolean): Promise<Hold> {
+/**
+ * `idempotencyKey` is sent on the create call where the server takes one (pharmacy orders, lab
+ * bookings, membership), so a retry after a timeout returns the first purchase, not a second.
+ */
+export function createHold(intent: PaymentIntent, online: boolean, idempotencyKey?: string): Promise<Hold> {
   switch (intent.kind) {
     case 'consultation':
       return (require('./flows-care') as { holdConsultation: (i: typeof intent) => Promise<Hold> }).holdConsultation(intent)
     case 'diagnostic':
-      return (require('./flows-commerce') as { holdDiagnostic: (i: typeof intent, online: boolean) => Promise<Hold> }).holdDiagnostic(intent, online)
+      return (require('./flows-commerce') as { holdDiagnostic: (i: typeof intent, online: boolean, key?: string) => Promise<Hold> }).holdDiagnostic(intent, online, idempotencyKey)
     case 'pharmacy':
-      return (require('./flows-commerce') as { holdPharmacy: (i: typeof intent, online: boolean) => Promise<Hold> }).holdPharmacy(intent, online)
+      return (require('./flows-commerce') as { holdPharmacy: (i: typeof intent, online: boolean, key?: string) => Promise<Hold> }).holdPharmacy(intent, online, idempotencyKey)
     case 'membership':
-      return holdMembership(intent)
+      return holdMembership(intent, idempotencyKey)
   }
 }
 
 export interface Inflight {
   key: string
   hold: Hold
-  /** One per purchase, so retries return the same payment and Razorpay order. */
+  /** One per purchase, so retries return the same payment and Cashfree order. */
   idempotencyKey: string
 }
 
 let serial = 0
-const newKey = () => `pay-${Date.now().toString(36)}-${(serial++).toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+const newKey = (prefix = 'pay') => `${prefix}-${Date.now().toString(36)}-${(serial++).toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+
+/**
+ * The Idempotency-Key of a create call whose answer never arrived (timeout, offline, 5xx): the
+ * server may have created the purchase, so a retry of the same purchase (same purchaseKey) sends
+ * the same key and gets that one back. Dropped once a hold is created or the server answered
+ * (nothing was stored then); a different purchase gets a new key. Kept for HOLD_KEY_REUSE_MS only,
+ * so a retry much later isn't answered with a long-lapsed purchase.
+ */
+let unanswered: { key: string; idempotencyKey: string; at: number } | null = null
+const HOLD_KEY_REUSE_MS = 10 * 60_000
+
+/** One key per purchase attempt: the unanswered attempt's key for the same purchase, else a new one. */
+export function holdKeyFor(key: string, now = Date.now()): string {
+  if (unanswered?.key === key && now - unanswered.at < HOLD_KEY_REUSE_MS) return unanswered.idempotencyKey
+  unanswered = { key, idempotencyKey: newKey('hold'), at: now }
+  return unanswered.idempotencyKey
+}
+
+/** Forgets the unanswered create (a hold was made, the server answered, or tests). */
+export function resetHoldKeys() {
+  unanswered = null
+}
 
 const LAPSED = 'This booking’s hold has expired, so nothing was charged. Please choose again.'
 
@@ -87,7 +115,15 @@ export async function runLivePayment(
   let current = inflight?.key === key ? inflight : null
   try {
     if (!current) {
-      current = { key, hold: await createHold(intent, online), idempotencyKey: newKey() }
+      const holdKey = holdKeyFor(key)
+      try {
+        current = { key, hold: await createHold(intent, online, holdKey), idempotencyKey: newKey() }
+      } catch (e) {
+        // Only an unanswered call may have created something; any answer from the server means it didn't.
+        if (!(e instanceof ServiceError && e.code === 'unavailable')) resetHoldKeys()
+        throw e
+      }
+      resetHoldKeys()
       keep(current)
     }
     const { hold } = current
@@ -115,6 +151,45 @@ export async function runLivePayment(
       return { ok: false, reason: e.message.includes('hold') || e.message.includes('expired') ? LAPSED : e.message }
     }
     if (isNotServiceable(e)) return { ok: false, reason: e.message, notServiceable: true }
+    // 422 on `slot`: the window started, or starts too soon to pack, while the patient was paying. Nothing was held.
+    if (e instanceof ServiceError && e.code === 'invalid' && e.field === 'slot') return { ok: false, reason: e.message, slotGone: true }
+    return { ok: false, reason: e instanceof ServiceError ? e.message : 'The payment didn’t go through. Please try again.' }
+  }
+}
+
+/* ------------------------------------------------------ Pay now (holds) */
+
+/** One Idempotency-Key per unpaid purchase, so tapping "Pay now" again returns the same payment. */
+const payNowKeys = new Map<string, string>()
+
+export type PayNowOutcome = { ok: true } | { ok: false; reason: string; cancelled?: boolean; pending?: boolean; lapsed?: boolean }
+
+/**
+ * "Complete payment" for an order or lab booking the server is still holding (pending_payment):
+ * pays that purchase through Cashfree checkout, then reloads `sync`.
+ */
+export async function payPending(purposeCode: string, sync: string[]): Promise<PayNowOutcome> {
+  let key = payNowKeys.get(purposeCode)
+  if (!key) {
+    key = newKey()
+    payNowKeys.set(purposeCode, key)
+  }
+  const reload = () => syncOne(...sync, 'payments').catch(() => undefined)
+  try {
+    const paid = await payFor(purposeCode, key)
+    if (paid.status === 'cancelled') return { ok: false, reason: 'Payment cancelled. Nothing was charged.', cancelled: true }
+    if (paid.status === 'failed') return { ok: false, reason: paid.reason }
+    if (paid.status === 'pending') return { ok: false, reason: 'Your bank hasn’t confirmed the payment yet. If money was taken, the order confirms itself or the amount is refunded.', pending: true }
+    payNowKeys.delete(purposeCode)
+    await reload()
+    if (paid.status === 'refunded') return { ok: false, reason: paid.reason, lapsed: true }
+    return { ok: true }
+  } catch (e) {
+    if (e instanceof ServiceError && e.code === 'conflict') {
+      payNowKeys.delete(purposeCode)
+      await reload()
+      return { ok: false, reason: e.message || LAPSED, lapsed: true }
+    }
     return { ok: false, reason: e instanceof ServiceError ? e.message : 'The payment didn’t go through. Please try again.' }
   }
 }

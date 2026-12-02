@@ -1,4 +1,5 @@
 import React from 'react'
+import { mobileInput } from '../../utils/mobileInput'
 import { useController, type Control, type FieldPath, type FieldValues } from 'react-hook-form'
 import { Btn } from '../primitives'
 import { Field, Input, SelectField } from '../ui/Inputs'
@@ -19,12 +20,15 @@ export function FormInput<T extends FieldValues>({
   label,
   required,
   hint,
+  mobile,
   ...input
-}: BaseProps<T> & Omit<Record<string, any>, 'control' | 'name' | 'label'>) {
+}: BaseProps<T> & { mobile?: boolean } & Omit<Record<string, any>, 'control' | 'name' | 'label'>) {
   const { field, fieldState } = useController({ control, name })
+  // mobile: an Indian mobile number, digits only and 10 at most (a pasted +91 or 0 is dropped).
+  const onChangeText = mobile ? (t: string) => field.onChange(mobileInput(t)) : field.onChange
   return (
     <Field label={label} required={required} hint={hint} error={fieldState.error?.message}>
-      <Input value={field.value ?? ''} onChangeText={field.onChange} onBlur={field.onBlur} {...input} />
+      <Input value={field.value ?? ''} onChangeText={onChangeText} onBlur={field.onBlur} {...(mobile ? { inputMode: 'numeric', keyboardType: 'number-pad', maxLength: 10 } : {})} {...input} />
     </Field>
   )
 }

@@ -20,20 +20,29 @@ export interface CareRules {
   lateCancelFeePercent: number
   bookingHorizonDays: number
   waitingRoomOpensMinutes: number
+  /** A consultation the doctor hasn't joined this many minutes after the start is cancelled and refunded. */
+  doctorLateRefundMinutes: number
   /** Pharmacy delivery: this fee below the free-delivery amount (after any member discount). */
   pharmacyDeliveryFee: number
   pharmacyFreeDeliveryAbove: number
+  /** Today's delivery windows close this many minutes before they start (time to pack and send). */
+  pharmacyPackLeadMinutes: number
 }
 
 /** The server's booking rules (GET /config/public?app=patient); the defaults until loaded. */
-export const careRules: CareRules = { platformFee: 49, freeCancelMinutes: 60, lateCancelFeePercent: 50, bookingHorizonDays: 60, waitingRoomOpensMinutes: 10, pharmacyDeliveryFee: 39, pharmacyFreeDeliveryAbove: 300 }
+export const careRules: CareRules = { platformFee: 49, freeCancelMinutes: 60, lateCancelFeePercent: 50, bookingHorizonDays: 60, waitingRoomOpensMinutes: 10, doctorLateRefundMinutes: 15, pharmacyDeliveryFee: 39, pharmacyFreeDeliveryAbove: 300, pharmacyPackLeadMinutes: 60 }
 
-export async function loadCareRules() {
-  const cfg = await api.pub<{ rules?: Partial<CareRules> }>('config/public?app=patient')
+/** Adopts the numeric rules from a /config/public body. */
+export function applyCareRules(rules?: Partial<Record<keyof CareRules, unknown>> | null) {
   for (const k of Object.keys(careRules) as (keyof CareRules)[]) {
-    const v = cfg.rules?.[k]
+    const v = rules?.[k]
     if (typeof v === 'number') careRules[k] = v
   }
+}
+
+/** The booking rules, with the rest of the public config (features, maintenance…). */
+export async function loadCareRules() {
+  await (require('./publicConfig') as typeof import('./publicConfig')).loadPublicConfig()
 }
 
 /* ---------------------------------------------------------------- Mapping */
@@ -46,6 +55,8 @@ interface DirectoryRow {
   photoUrl: string | null
   qualification: string | null
   specialty: { name: string; slug: string; practitionerTitle: string | null } | null
+  /** Every specialization, the main one first. */
+  specialties?: { name: string; slug: string }[]
   subSpecialty: string | null
   experienceYears: number | null
   languages: string[]
@@ -95,6 +106,7 @@ export function toDoctor(r: DirectoryRow, detail?: DirectoryDetail, previous?: D
     qualification: r.qualification ?? '',
     specialty: r.specialty?.practitionerTitle ?? r.specialty?.name ?? '',
     specialtySlug: r.specialty?.slug,
+    moreSpecialties: (r.specialties ?? []).filter((s) => s.slug !== r.specialty?.slug).map((s) => s.name),
     experience: r.experienceYears ?? 0,
     rating: Number(r.rating) || 0,
     reviews: r.reviews ?? 0,

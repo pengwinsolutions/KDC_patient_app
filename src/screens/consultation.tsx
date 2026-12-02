@@ -27,7 +27,7 @@ import { TextArea } from '../components/ui/Inputs'
 import { EcgLine, Logo } from '../components/ui/Logo'
 import { useNav } from '../navigation/navigation'
 import { getDoctor, useCatalog } from '../store/catalog'
-import { useSelectedDoctor } from '../store/booking'
+import { useBooking, useSelectedDoctor } from '../store/booking'
 import { useAppointments } from '../store/appointments'
 import { useProfile } from '../store/profile'
 import { useCall } from '../store/call'
@@ -35,13 +35,15 @@ import { showToast } from '../store/toast'
 import { finishConsultation, submitConsultationFeedback } from '../flows/consultation'
 import { LIVE } from '../services/config'
 import { errorMessage } from '../services/errors'
-import { joinSession, leaveSession, type MediaCredentials } from '../services/live/consultations'
+import { callableMedia, joinSession, leaveSession, type MediaCredentials } from '../services/live/consultations'
 import { LiveCall } from '../call/LiveCall'
 import { useConsultationSession, usePrescriptionDoc } from '../hooks/useCare'
 import { Banner } from '../components/ui/Feedback'
 import { useElapsed } from '../hooks/useElapsed'
 import { formatDuration, formatTimer } from '../domain/schedule'
 import { plural } from '../domain/plural'
+import { consultOutcome, isClosed, sessionChip } from '../domain/consultOutcome'
+import { careRules } from '../services/live/doctors'
 
 /** The appointment being attended, if the patient arrived from one. */
 function useActiveAppointment() {
@@ -69,7 +71,9 @@ async function endAndComplete(nav: ReturnType<typeof useNav>) {
  * Live: the patient waits here for the doctor. Joining marks them present on the server and
  * returns the call credentials; the session is polled. With credentials the room is the call
  * itself (the patient's own preview until the doctor joins). Without them (calls not set up on
- * the server) it says so and still follows the consultation.
+ * the server) it says so and still follows the consultation. A consultation cancelled or
+ * marked as missed (e.g. the doctor didn't join in time and the fee was refunded) says so,
+ * with the refund, instead of "ended".
  */
 function LiveWaitingRoom() {
   const nav = useNav()
@@ -78,44 +82,104 @@ function LiveWaitingRoom() {
   const d = getDoctor(appointment?.doctorId ?? '')
   const session = useConsultationSession(appointmentId)
   const [notice, setNotice] = React.useState<string | null>(null)
+  const [joinFailed, setJoinFailed] = React.useState(false)
+  const [attempt, setAttempt] = React.useState(0)
   const [media, setMedia] = React.useState<MediaCredentials | null>(null)
+  const selfName = useProfile((p) => p.profile.name)
+  const selectDoctor = useBooking((st) => st.selectDoctor)
   React.useEffect(() => {
     if (!appointmentId) return
     useCall.getState().beginWaiting(appointmentId)
+    setJoinFailed(false)
     joinSession(appointmentId).then(
       (r) => {
         useCall.getState().enterCall()
-        setMedia(r.media)
-        setNotice(r.mediaUnavailableReason)
+        const media = callableMedia(r.media)
+        setMedia(media)
+        setNotice(r.media && !media ? 'Video calls aren’t available in this version of the app yet. Keep this screen open: it shows when the doctor starts and ends your consultation.' : r.mediaUnavailableReason)
       },
-      (e) => setNotice(errorMessage(e, 'We could not open the waiting room. Please try again.')),
+      (e) => {
+        setJoinFailed(true)
+        setNotice(errorMessage(e, 'We could not open the waiting room. Please try again.'))
+      },
     )
     return () => {
       void leaveSession(appointmentId).catch(() => undefined)
+      // Back on Home / the appointment straight away with the call's current state (Rejoin while it runs).
+      void useAppointments.getState().complete(appointmentId).catch(() => undefined)
     }
-  }, [appointmentId])
+  }, [appointmentId, attempt])
   const s = session.data
-  const ended = s?.state === 'ended' || s?.appointmentStatus === 'completed'
+  /* No call yet (calls weren't available when the patient joined, or the token ran out): ask again
+     every 15 s and whenever the doctor starts, so the call connects by itself once it's possible. */
+  React.useEffect(() => {
+    if (!appointmentId || media || joinFailed) return
+    const t = setInterval(() => {
+      joinSession(appointmentId)
+        .then((r) => {
+          const m = callableMedia(r.media)
+          if (m) {
+            setMedia(m)
+            setNotice(null)
+          } else if (r.mediaUnavailableReason) setNotice(r.mediaUnavailableReason)
+        })
+        .catch(() => undefined)
+    }, 15_000)
+    return () => clearInterval(t)
+  }, [appointmentId, media, joinFailed])
+  React.useEffect(() => {
+    // The doctor just started: fetch the call details at once rather than waiting for the next tick.
+    if (appointmentId && !media && (s?.state === 'live' || s?.doctorJoined)) {
+      joinSession(appointmentId)
+        .then((r) => {
+          const m = callableMedia(r.media)
+          if (m) {
+            setMedia(m)
+            setNotice(null)
+          }
+        })
+        .catch(() => undefined)
+    }
+  }, [appointmentId, media, s?.state, s?.doctorJoined])
+  const closed = isClosed(s)
+  const ended = !closed && (s?.state === 'ended' || s?.appointmentStatus === 'completed')
+  const outcome = consultOutcome(s, d.name, careRules.doctorLateRefundMinutes)
+  const chip = sessionChip(s)
+  // Over without a consultation: the bookings list shows it as cancelled too.
+  React.useEffect(() => {
+    // Ended (or cancelled): reload it, so Appointments moves it from Upcoming to Completed at once.
+    if ((closed || ended) && appointmentId) void useAppointments.getState().complete(appointmentId).catch(() => undefined)
+  }, [closed, ended, appointmentId])
   const status = !s
     ? 'Connecting…'
-    : ended
-      ? 'The consultation has ended'
-      : s.state === 'live'
-        ? 'Your consultation is in progress'
-        : s.doctorJoined
-          ? 'Doctor has joined'
-          : 'Waiting for the doctor to join'
+    : closed
+      ? s.appointmentStatus === 'no_show'
+        ? 'Marked as missed'
+        : 'This consultation was cancelled'
+      : ended
+        ? 'The consultation has ended'
+        : s.state === 'live' || s.state === 'dropped'
+          ? 'Your consultation is in progress'
+          : s.doctorJoined
+            ? 'Doctor has joined'
+            : 'Waiting for the doctor to join'
   const finish = async () => {
     await finishConsultation()
     nav.navigate('consult-complete', { replace: true })
   }
-  if (media && appointmentId && s && (s.mode === 'video' || s.mode === 'audio')) {
+  const rebook = () => {
+    if (!appointment) return
+    selectDoctor(appointment.doctorId)
+    nav.navigate('doctor-profile')
+  }
+  if (!closed && media && appointmentId && s && (s.mode === 'video' || s.mode === 'audio')) {
     return (
       <LiveCall
         media={media}
         mode={s.mode}
         code={appointmentId}
         doctor={{ name: d.name, specialty: d.specialty, photo: d.photo }}
+        selfName={selfName}
         startedAt={s.startedAt ? Date.parse(s.startedAt) : null}
         ended={ended}
         onLeave={nav.back}
@@ -136,19 +200,22 @@ function LiveWaitingRoom() {
                 <VerifiedMark size={14} />
               </Div>
               <P className="truncate text-body-sm text-ink-500">{d.specialty}</P>
-              <P className={`mt-0.5 text-caption font-semibold ${s?.doctorJoined || s?.state === 'live' ? 'text-vital-700' : 'text-ink-400'}`}>{status}</P>
+              <P className={`mt-0.5 text-caption font-semibold ${closed ? 'text-critical-700' : s?.doctorJoined || s?.state === 'live' ? 'text-vital-700' : 'text-ink-400'}`}>{status}</P>
             </Div>
-            <Div className="shrink-0 text-right">
-              <P className="text-caption text-ink-400">Scheduled</P>
+            <Div className="shrink-0 items-end gap-1">
+              <StatusBadge tone={chip.tone}>{chip.label}</StatusBadge>
               <P className="text-title-sm tabular-nums text-ink-900">{appointment?.time ?? ''}</P>
             </Div>
           </Div>
         </Card>
 
-        {notice && (
+        {outcome && (
+          <Banner tone="critical" icon={<ShieldCheck className="h-[16px] w-[16px]" strokeWidth={2.2} />} title={outcome.title} body={outcome.body} />
+        )}
+        {!closed && !ended && notice && (
           <Banner tone="caution" icon={<ShieldCheck className="h-[16px] w-[16px]" strokeWidth={2.2} />} title="About this consultation" body={notice} />
         )}
-        {notice && (
+        {!closed && !ended && notice && !joinFailed && (
           <Banner
             tone="brand"
             icon={<Video className="h-[16px] w-[16px]" strokeWidth={2.2} />}
@@ -159,10 +226,24 @@ function LiveWaitingRoom() {
       </Div>
 
       <StickyBar>
-        {ended ? (
+        {closed ? (
+          <Div className="gap-2.5">
+            <Button onClick={rebook} disabled={!appointment}>{`Book again with ${d.name}`}</Button>
+            <Button variant="tertiary" onClick={() => nav.resetTo('appointments', 'appointments')}>
+              Back to bookings
+            </Button>
+          </Div>
+        ) : ended ? (
           <Button onClick={finish} variant="success" icon={<Check className="h-[18px] w-[18px]" strokeWidth={2.4} />}>
             Continue
           </Button>
+        ) : joinFailed ? (
+          <Div className="gap-2.5">
+            <Button onClick={() => setAttempt((n) => n + 1)}>Try again</Button>
+            <Button variant="tertiary" onClick={nav.back}>
+              Leave waiting room
+            </Button>
+          </Div>
         ) : (
           <Button variant="tertiary" onClick={nav.back}>
             Leave waiting room
@@ -512,6 +593,14 @@ export function ConsultCompleteScreen() {
   const demoDuration = useCall((s) => s.lastDurationSeconds)
   const duration = LIVE ? liveSession.data?.elapsedSeconds ?? null : demoDuration
   const canRate = !LIVE || Boolean(appointment?.canGiveFeedback)
+  /* Live: while the doctor finishes the notes, check every 15 s so the prescription shows up here as promised. */
+  const appointmentId = appointment?.id
+  const awaitingRx = LIVE && Boolean(appointmentId) && !appointment?.prescriptionCode
+  React.useEffect(() => {
+    if (!awaitingRx || !appointmentId) return
+    const t = setInterval(() => void useAppointments.getState().complete(appointmentId).catch(() => undefined), 15_000)
+    return () => clearInterval(t)
+  }, [awaitingRx, appointmentId])
   const [rating, setRating] = React.useState(5)
   const [tags, setTags] = React.useState(FEEDBACK_TAGS.slice(0, 2))
   const [note, setNote] = React.useState('')

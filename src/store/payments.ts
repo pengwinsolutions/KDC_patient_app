@@ -9,8 +9,8 @@ import { persistStorage } from './storage'
 export const NET_BANKING: PaymentMethod = { id: 'netbanking', kind: 'netbanking', label: 'Net banking', sub: 'All major Indian banks', brand: 'Bank' }
 export const WALLET: PaymentMethod = { id: 'wallet', kind: 'wallet', label: 'KDC+ Wallet', sub: 'Balance ₹0', brand: 'Wallet' }
 export const CASH_ON_DELIVERY: PaymentMethod = { id: 'cod', kind: 'cod', label: 'Cash on delivery', sub: 'Pay the delivery partner directly', brand: 'Cash' }
-/** Live: Razorpay Checkout, where the patient chooses UPI, a card, net banking or a wallet. */
-export const PAY_ONLINE: PaymentMethod = { id: 'online', kind: 'online', label: 'Pay online', sub: 'UPI, cards, net banking or wallets · secured by Razorpay', brand: 'Razorpay' }
+/** Live: Cashfree checkout, where the patient chooses UPI, a card, net banking or a wallet. */
+export const PAY_ONLINE: PaymentMethod = { id: 'online', kind: 'online', label: 'Pay online', sub: 'UPI, cards, net banking or wallets · secured by Cashfree', brand: 'Cashfree' }
 /** Live, lab tests: pay the technician (or the lab) at collection; the same switch as cash on delivery. */
 export const PAY_AT_COLLECTION: PaymentMethod = { ...CASH_ON_DELIVERY, label: 'Pay at collection', sub: 'Cash or UPI to the technician or at the lab' }
 

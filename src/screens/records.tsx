@@ -28,12 +28,14 @@ import {
   FilterChip,
 } from '../components/ui/Display'
 import { Banner, Modal, StateBlock } from '../components/ui/Feedback'
+import { Loader } from '../components/ui/Loader'
 import { recordCounts } from '../mock-data/mock'
 import { useNav } from '../navigation/navigation'
 import { useFamily } from '../store/family'
 import { filterTimeline, groupByMonth, timelineEvents, useRecords } from '../store/records'
 import { showToast } from '../store/toast'
 import { pickPhoto } from '../flows/photo'
+import { openDocument } from '../flows/files'
 import { familySchema, formatMobile, normalizeMobile, type FamilyForm } from '../validation/schemas'
 import type { FamilyMember, TimelineEvent } from '../types'
 import { useQuery } from '@tanstack/react-query'
@@ -53,13 +55,20 @@ function eventRoute(e: TimelineEvent): { screen: string; params: Record<string, 
     case 'prescription':
       return { screen: 'prescription', params: { rxId: e.ref } }
     case 'report':
-      // Uploaded documents have numeric ids and no viewer yet; lab reports have codes.
+      // Uploaded documents have numeric ids (opened by openEvent); lab reports have codes.
       return /^\d+$/.test(e.ref) ? null : { screen: 'lab-report', params: { id: e.ref } }
     case 'lab':
       return { screen: 'diagnostic-tracking', params: { id: e.ref } }
     case 'pharmacy':
       return { screen: 'order-tracking', params: { id: e.ref } }
   }
+}
+
+/** Live: opens a timeline event: its screen, or an uploaded document's file. */
+function openEvent(e: TimelineEvent, navigate: (screen: string, opts: { params: Record<string, unknown> }) => void) {
+  if (e.type === 'report' && e.ref && /^\d+$/.test(e.ref)) return void openDocument(e.ref)
+  const route = eventRoute(e)
+  if (route) navigate(route.screen, { params: route.params })
 }
 
 /* ============================================= 44 — Medical records ======= */
@@ -154,11 +163,10 @@ export function RecordsScreen() {
               recentEvents.length ? (
                 recentEvents.map((e) => {
                   const Icon = TL_ICON[e.type]
-                  const route = eventRoute(e)
                   return (
                     <Btn
                       key={e.id}
-                      onPress={() => route && nav.navigate(route.screen, { params: route.params })}
+                      onPress={() => openEvent(e, nav.navigate)}
                       className="tap flex-row w-full items-center gap-3.5 rounded-card bg-white p-4 text-left shadow-tile"
                     >
                       <Span className="flex-col h-[40px] w-[40px] shrink-0 items-center justify-center rounded-tile bg-ink-50">
@@ -240,8 +248,7 @@ export function TimelineScreen() {
   const events = [...timelineEvents(added), ...(showEarlier && !LIVE ? EARLIER : [])]
   const open = (h: TimelineEvent) => {
     if (!LIVE) return nav.navigate(h.type === 'report' ? 'lab-report' : h.type === 'prescription' ? 'prescription' : 'appointment-detail')
-    const route = eventRoute(h)
-    if (route) nav.navigate(route.screen, { params: route.params })
+    openEvent(h, nav.navigate)
   }
   const loadEarlier = async () => {
     if (!LIVE) return setShowEarlier(true)
@@ -349,7 +356,7 @@ export function TimelineScreen() {
               disabled={loadingMore}
               className="tap flex-row w-full items-center justify-center gap-2 rounded-card border border-dashed border-ink-200 bg-white/60 py-3.5 text-body font-semibold text-brand-600"
             >
-              {loadingMore ? 'Loading…' : 'Load earlier events'}
+              {loadingMore ? <Loader size="sm" /> : 'Load earlier events'}
             </Btn>
           )}
         </Div>
@@ -526,6 +533,7 @@ export function AddFamilyScreen() {
           <FormInput
             control={control}
             name="mobile"
+            mobile
             label="Mobile number"
             hint="Optional — used for appointment reminders."
             inputMode="numeric"
@@ -552,6 +560,7 @@ export function AddFamilyScreen() {
           tone="critical"
           icon={<UserPlus className="h-[26px] w-[26px]" strokeWidth={2} />}
           title={`Remove ${existing.name}?`}
+          onClose={() => setConfirmingRemoval(false)}
           body="Their prescriptions, reports and timeline will no longer appear in your account."
           actions={
             <>

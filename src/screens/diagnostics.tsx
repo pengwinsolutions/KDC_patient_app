@@ -22,9 +22,18 @@ import {
   HeartPulse,
   Stethoscope,
   ChevronRight,
+  ChevronDown,
   AlertTriangle,
   CalendarDays,
   Microscope,
+  KeyRound,
+  Lock,
+  Truck,
+  FileCheck,
+  CreditCard,
+  Banknote,
+  XCircle,
+  LifeBuoy,
 } from '../components/primitives/icons'
 import { Screen, DEVICE } from '../components/ui/Screen'
 import { ScreenHeader, BottomNav, HScroll } from '../components/ui/Nav'
@@ -54,6 +63,9 @@ import { diagnosticOrderById, useOrders } from '../store/orders'
 import { useAddresses } from '../store/addresses'
 import { usePayments } from '../store/payments'
 import { showToast } from '../store/toast'
+import { filePaths, openFileOrToast, useFileViewer } from '../flows/files'
+import { useFeature } from '../store/appConfig'
+import { PayNowCard } from '../components/ui/PayNowCard'
 import { usePricing } from '../hooks/usePricing'
 import { useNow } from '../hooks/useNow'
 import { useQuery } from '@tanstack/react-query'
@@ -65,14 +77,19 @@ import { errorMessage } from '../services/errors'
 import { loadLabBooking, loadLabSlots, slotGroups } from '../services/live/diagnostics'
 import { api } from '../services/live/http'
 import { loadReport, useReportDetails } from '../services/live/reports'
+import { pincodeOf } from '../services/live/serviceability'
 import { syncOne } from '../services/live/sync'
 import '../services/live/sync-commerce'
 import { currentStage, DIAGNOSTIC_STAGES, stageState } from '../domain/orderTracking'
 import { labTestPrice } from '../domain/pricing'
 import { NoResultsBody } from './states'
+import { hasCriticalResult, labFlag, type LabFlagKind } from '../domain/medical'
 import { plural } from '../domain/plural'
 
 /** Demo-mode caption for the step in progress (live builds show the server's statusLabel). */
+/** Short labels for the tracker in the tracking screen's hero. */
+const TRACK_STEPS = ['Booked', 'Assigned', 'Collected', 'At lab', 'Report']
+
 const STAGE_CAPTION = ['Booking confirmed', 'Technician assigned', 'Awaiting collection', 'Processing at lab', 'Report ready']
 
 /** Opens a test's page, and starts a booking for it, from any list. */
@@ -439,9 +456,31 @@ export function LabSelectScreen() {
   const described = getTest(draft.testId ?? PREVIEW_DETAIL_TEST)
   const billed = getTest(draft.testId ?? PREVIEW_BILLED_TEST)
   const selected = getLab(draft.labId)
-  /* Live: only the labs that price this test, as the server lists them. */
-  const offered = useLabsFor(draft.testId)
-  const sorted = sortLabs(LIVE ? labs.filter((l) => billed.id in (l.testPrices ?? {})) : labs, sort)
+  /* Live: only the labs that price this test, as the server lists them; those that collect at home at the address's PIN first. */
+  const pin = useCollectionPin()
+  const city = useCollectionCity()
+  const offered = useLabsFor(draft.testId, pin, city)
+  const noHome = (l: (typeof labs)[number]) => LIVE && Boolean(pin) && l.homeAt?.[pin] === false
+  const sorted = sortLabs(LIVE ? labs.filter((l) => billed.id in (l.testPrices ?? {})) : labs, sort).sort((a, b) => Number(noHome(a)) - Number(noHome(b)))
+  // Labs in the patient's city first; labs elsewhere (a lab visit in another city) set apart.
+  const cityKey = city.toLowerCase()
+  const away = (l: (typeof labs)[number]) => Boolean(cityKey) && l.inCity?.[cityKey] === false
+  const local = sorted.filter((l) => !away(l))
+  const elsewhere = sorted.filter(away)
+  const [showElsewhere, setShowElsewhere] = React.useState(false)
+  const labCard = (l: (typeof labs)[number]) => (
+    <LabCard
+      key={l.id}
+      lab={l}
+      price={labPriceFor(billed, l)}
+      noHomeAt={noHome(l) ? pin : undefined}
+      selected={l.id === draft.labId}
+      onClick={() => {
+        draft.setLab(l.id)
+        nav.navigate('collection-method')
+      }}
+    />
+  )
   return (
     <Screen background="bg-canvas" padBottom={false}>
       <ScreenHeader title="Choose a lab" subtitle={described.name} />
@@ -462,20 +501,40 @@ export function LabSelectScreen() {
           {LIVE && !offered.isPending && sorted.length === 0 && (
             <NoResultsBody body={offered.isError ? errorMessage(offered.error) : 'No partner lab offers this test yet.'} />
           )}
-          {sorted.map((l) => (
-            <LabCard
-              key={l.id}
-              lab={l}
-              price={labPriceFor(billed, l)}
-              selected={l.id === draft.labId}
-              onClick={() => {
-                draft.setLab(l.id)
-                nav.navigate('collection-method')
-              }}
+          {LIVE && !offered.isPending && sorted.length > 0 && local.length === 0 && city ? (
+            <Banner
+              tone="caution"
+              icon={<Building2 className="h-[16px] w-[16px]" strokeWidth={2.2} />}
+              title={`No partner lab in ${city} offers this test yet`}
+              body="The labs below are in other cities, so only a lab visit there is possible. Change the address if the test is for someone elsewhere."
             />
-          ))}
+          ) : null}
+          {local.map(labCard)}
         </Div>
 
+        {elsewhere.length > 0 && (
+          <Div className="mt-4">
+            <Btn
+              onPress={() => setShowElsewhere((v) => !v)}
+              accessibilityLabel={`${showElsewhere ? 'Hide' : 'Show'} labs in other cities`}
+              className="tap flex-row items-center justify-between rounded-tile bg-white px-4 py-3 shadow-tile"
+            >
+              <Div className="min-w-0 flex-1 items-start">
+                <P className="text-left text-body-sm font-bold text-ink-900">Labs in other cities ({elsewhere.length})</P>
+                <P className="text-left text-caption text-ink-500">Lab visit only{city ? `, not near ${city}` : ''}</P>
+              </Div>
+              {showElsewhere || local.length === 0 ? (
+                <ChevronDown className="h-[17px] w-[17px] text-ink-300" strokeWidth={2.4} />
+              ) : (
+                <ChevronRight className="h-[17px] w-[17px] text-ink-300" strokeWidth={2.4} />
+              )}
+            </Btn>
+            {(showElsewhere || local.length === 0) && <Div className="mt-2.5 gap-2.5">{elsewhere.map(labCard)}</Div>}
+          </Div>
+        )}
+
+        {/* Live: only while every lab listed has a current NABL accreditation (a lapsed one comes without it). */}
+        {sorted.every((l) => l.nabl) && (
         <Div className="mt-4">
           <Banner
             tone="brand"
@@ -484,6 +543,7 @@ export function LabSelectScreen() {
             body="Samples are processed under national quality standards and reviewed by a registered pathologist."
           />
         </Div>
+        )}
       </Div>
 
       <StickyBar>
@@ -501,6 +561,18 @@ export function LabSelectScreen() {
 
 /* =========================================== 39 — Collection method ======= */
 
+/** Live: the PIN of the address the sample would be collected from ('' when none is chosen). */
+function useCollectionPin(): string {
+  const address = useAddresses((s) => s.items.find((a) => a.id === s.selectedId))
+  return LIVE ? pincodeOf(address) : ''
+}
+
+/** Live: the collection address's city (labs there are offered first). */
+function useCollectionCity(): string {
+  const address = useAddresses((s) => s.items.find((a) => a.id === s.selectedId))
+  return LIVE ? (address?.city ?? '').trim() : ''
+}
+
 /** The address the sample will be collected from. */
 function CollectionAddress() {
   const nav = useNav()
@@ -517,6 +589,12 @@ export function CollectionMethodScreen() {
   const nav = useNav()
   const draft = useDiagnosticsDraft()
   const lab = getLab(draft.labId)
+  // Live: home collection only while the admin offers it (config/public `diagnostics.home_collection`),
+  // and only where this lab collects (its service areas: looked up again when the address changes).
+  const homeOn = useFeature('diagnostics.home_collection')
+  const pin = useCollectionPin()
+  useLabsFor(draft.testId, pin)
+  const notHere = useCatalog((s) => Boolean(pin) && s.labs.find((l) => l.id === draft.labId)?.homeAt?.[pin] === false)
   const options = [
     {
       id: 'Home Collection' as const,
@@ -535,13 +613,24 @@ export function CollectionMethodScreen() {
       price: `Save ${rupee(50)}`,
       points: ['No appointment needed', 'Report may be ready sooner', 'Open 7:00 AM – 9:00 PM'],
     },
-  ]
+  ].filter((o) => (homeOn && !notHere) || o.id !== 'Home Collection')
+  const chosen = options.some((o) => o.id === draft.method)
 
   return (
     <Screen background="bg-canvas" padBottom={false}>
       <ScreenHeader title="Collection method" subtitle={lab.name} />
 
       <Div className="flex-1 px-5 pb-[120px] pt-4">
+        {notHere && homeOn && (
+          <Div className="mb-3">
+            <Banner
+              tone="caution"
+              icon={<Home className="h-[16px] w-[16px]" strokeWidth={2.2} />}
+              title={`No home collection at ${pin}`}
+              body={`${lab.name} doesn’t collect samples at home at this address. Visit the lab, or choose another address or lab.`}
+            />
+          </Div>
+        )}
         <Div className="gap-3">
           {options.map((o) => {
             const selected = draft.method === o.id
@@ -593,7 +682,7 @@ export function CollectionMethodScreen() {
           })}
         </Div>
 
-        {draft.method === 'Home Collection' && (
+        {(draft.method === 'Home Collection' || notHere) && (
           <Div className="mt-4">
             <CollectionAddress />
           </Div>
@@ -601,7 +690,7 @@ export function CollectionMethodScreen() {
       </Div>
 
       <StickyBar>
-        <Button onClick={() => nav.navigate('diagnostic-slot')}>Continue</Button>
+        <Button disabled={!chosen} onClick={() => nav.navigate('diagnostic-slot')}>Continue</Button>
       </StickyBar>
     </Screen>
   )
@@ -611,15 +700,15 @@ export function CollectionMethodScreen() {
 
 const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 
-/** Live: the next six days from today (IST), with each day's collection slots from the server. */
-function useLiveSlotDays(enabled: boolean) {
+/** Live: the next six days from today (IST), with each day's collection slots at the chosen lab. */
+function useLiveSlotDays(enabled: boolean, labCode: string) {
   const dates: CalendarDate[] = Array.from({ length: 6 }, (_, i) => {
     const d = new Date(Date.UTC(MOCK_TODAY.year, MOCK_TODAY.month, MOCK_TODAY.day + i))
     return { year: d.getUTCFullYear(), month: d.getUTCMonth(), day: d.getUTCDate() }
   })
   const query = useQuery({
-    queryKey: ['lab-slot-days', toIso(dates[0])],
-    queryFn: () => Promise.all(dates.map((d) => loadLabSlots(toIso(d)))),
+    queryKey: ['lab-slot-days', toIso(dates[0]), labCode],
+    queryFn: () => Promise.all(dates.map((d) => loadLabSlots(toIso(d), labCode || undefined))),
     enabled,
     staleTime: 30_000,
   })
@@ -632,7 +721,13 @@ export function DiagnosticSlotScreen() {
   const pricing = usePricing()
   const price = useDraftPrice()
   const described = getTest(draft.testId ?? PREVIEW_DETAIL_TEST)
-  const live = useLiveSlotDays(LIVE)
+  const live = useLiveSlotDays(LIVE, draft.labId)
+  // A lab visit is easy to pick by mistake: say plainly that nobody comes, and offer home
+  // collection when this lab does collect at the patient's address.
+  const lab = getLab(draft.labId)
+  const pin = useCollectionPin()
+  const homeOn = useFeature('diagnostics.home_collection')
+  const homePossible = homeOn && (!LIVE || (Boolean(pin) && lab.homeAt?.[pin] === true))
   const liveIndex = live.dates.findIndex((d) => toIso(d) === toIso(draft.date))
   const groups = LIVE ? slotGroups(live.slots?.[liveIndex] ?? [], draft.time) : diagnosticSlots(draft.date.day, draft.time)
   const window = draft.time ? collectionWindow(draft.time) : null
@@ -668,6 +763,19 @@ export function DiagnosticSlotScreen() {
               icon={<AlertTriangle className="h-[16px] w-[16px]" strokeWidth={2.2} />}
               title={`This test needs ${described.fasting} of fasting`}
               body="Early-morning slots are recommended so you can fast overnight."
+            />
+          </Div>
+        )}
+
+        {draft.method === 'Lab Visit' && (
+          <Div className="mb-4 px-5">
+            <Banner
+              tone="brand"
+              icon={<Building2 className="h-[16px] w-[16px]" strokeWidth={2.2} />}
+              title={`You’ll visit ${lab.name}`}
+              body={`${lab.locality ? `${lab.locality}. ` : ''}Nobody comes to your home for a lab visit.${homePossible ? ' This lab can collect at your address instead.' : ''}`}
+              action={homePossible ? 'Switch to home collection' : undefined}
+              onAction={homePossible ? () => draft.setMethod('Home Collection') : undefined}
             />
           </Div>
         )}
@@ -805,6 +913,32 @@ export function DiagnosticConfirmScreen() {
 
 /* ============================================ 42 — Diagnostic tracking ==== */
 
+/** The collection code as large digits, with when (and when not) to share it. */
+function CollectionCodeCard({ code, onTheWay }: { code: string; onTheWay: boolean }) {
+  return (
+    <Card elevation="tile" className="ring-[1.5px] ring-inset ring-brand-200">
+      <Div className="flex-row items-center gap-2">
+        <KeyRound className="h-[16px] w-[16px] text-brand-600" strokeWidth={2.3} />
+        <P className="text-title-sm text-ink-900">Collection code</P>
+        {onTheWay && (
+          <Span className="ml-auto rounded-chip bg-vital-50 px-2.5 py-1 text-caption font-bold text-vital-700">Technician on the way</Span>
+        )}
+      </Div>
+      <Div className="mt-3.5 flex-row justify-center gap-2.5" accessible accessibilityLabel={`Collection code ${code.split('').join(' ')}`}>
+        {code.split('').map((d, i) => (
+          <Span key={i} className="flex-col h-[58px] w-[50px] items-center justify-center rounded-[14px] bg-brand-50 text-[28px] font-extrabold tabular-nums text-brand-800 ring-1 ring-inset ring-brand-200">
+            {d}
+          </Span>
+        ))}
+      </Div>
+      <P className="mt-3.5 text-center text-body-sm leading-[19px] text-ink-600">
+        Tell this code to the technician when they arrive. They enter it in their app before taking your sample.
+      </P>
+      <P className="mt-1.5 text-center text-caption text-ink-400">Share it only at your door. KDC+ never asks for it by phone or message.</P>
+    </Card>
+  )
+}
+
 export function DiagnosticTrackingScreen() {
   const nav = useNav()
   const [confirming, setConfirming] = React.useState(false)
@@ -825,11 +959,16 @@ export function DiagnosticTrackingScreen() {
   const stage = currentStage(b, now)
   const finished = stage >= 4
   const cancelled = b.status === 'cancelled'
-  const stateFor = (i: number) => stageState(i, stage, finished)
+  // Live: every step reached is done and the next one is in progress (e.g. after collection,
+  // "Sample collected" is ticked and "Processing at lab" is current). Demo keeps the blueprint.
+  const stateFor = (i: number) => (LIVE ? (i <= stage ? 'done' : i === stage + 1 && !cancelled ? 'active' : 'pending') : stageState(i, stage, finished))
+  const collected = LIVE && stage >= 2
+  const onTheWay = LIVE && stage === 1 && /on the way|collecting/i.test(b.statusLabel ?? '')
+  const HeroIcon = cancelled ? XCircle : finished ? FileCheck : collected ? FlaskConical : onTheWay ? Truck : b.method === 'Lab Visit' ? Building2 : Home
   const tech = b.technician.name
   const initials = tech.split(' ').filter(Boolean).map((p) => p[0]).join('').toUpperCase()
   /* Seeded previews show the banner regardless, as the blueprint does. Live: only for tests that need fasting. */
-  const needsFastingReminder = !cancelled && !finished && (test.fasting !== 'Not required' || (!LIVE && b.fixedStage !== undefined))
+  const needsFastingReminder = !cancelled && !finished && !collected && (test.fasting !== 'Not required' || (!LIVE && b.fixedStage !== undefined))
   const paidOnline = !LIVE || b.paymentType === 'online'
   const canCancel = LIVE ? Boolean(b.canCancel) : !cancelled && !finished
   // Live: what cancelling refunds comes from the server (cash collected at the door included), not from the payment type.
@@ -871,26 +1010,25 @@ export function DiagnosticTrackingScreen() {
       time: b.stageTimes?.[1],
       body: tech ? `${tech} will collect your sample` : b.method === 'Lab Visit' ? 'The lab collects your sample when you visit' : 'A technician will be assigned before your slot',
       state: stateFor(1),
-      meta: stage >= 1 && Boolean(tech) && (
-        <Div className="flex-row items-center gap-2.5 rounded-tile bg-white p-2.5 shadow-tile">
-          <Span className="flex-col h-[34px] w-[34px] shrink-0 items-center justify-center rounded-full bg-brand-50 text-body-sm font-bold text-brand-700">
-            {initials}
-          </Span>
-          <Div className="min-w-0 flex-1">
-            <P className="truncate text-body-sm font-bold text-ink-900">{b.technician.name}</P>
-            <P className="truncate text-caption text-ink-400">Phlebotomist · ID {b.technician.id}</P>
-          </Div>
-          {/* Live: the technician's number isn't shared with patients. */}
-          {!LIVE && (
-            <IconButton size={34} tone="brand" label="Call technician" onClick={() => showToast(`Calling ${b.technician.name}`, 'info', b.technician.mobile)}>
-              <Phone className="h-[15px] w-[15px]" strokeWidth={2.3} />
-            </IconButton>
-          )}
-        </Div>
-      ),
     },
-    { title: DIAGNOSTIC_STAGES[2], time: b.stageTimes?.[2], body: `Scheduled for ${b.date}, ${b.slot}`, state: stateFor(2) },
-    { title: DIAGNOSTIC_STAGES[3], time: b.stageTimes?.[3], body: 'Analysis and pathologist review', state: stateFor(3) },
+    {
+      title: DIAGNOSTIC_STAGES[2],
+      time: b.stageTimes?.[2],
+      body: collected
+        ? b.method === 'Lab Visit'
+          ? 'Collected at the lab'
+          : `Collected by ${tech || 'the technician'}`
+        : onTheWay
+          ? `${tech || 'Your technician'} is on the way · ${b.date}, ${b.slot}`
+          : `Scheduled for ${b.date}, ${b.slot}`,
+      state: stateFor(2),
+    },
+    {
+      title: DIAGNOSTIC_STAGES[3],
+      time: b.stageTimes?.[3],
+      body: LIVE && stage === 2 ? 'Your sample is on its way to the lab for analysis' : 'Analysis and pathologist review',
+      state: stateFor(3),
+    },
     {
       title: DIAGNOSTIC_STAGES[4],
       time: b.stageTimes?.[4],
@@ -912,25 +1050,106 @@ export function DiagnosticTrackingScreen() {
       <ScreenHeader title="Track booking" subtitle={b.id} />
 
       <Div className="flex-1 gap-4 px-5 pb-[112px] pt-4">
-        <Div className="rounded-card bg-brand-deep p-4 shadow-card">
+        {LIVE && b.paymentRequired && <PayNowCard code={b.id} amount={b.amount} holdExpiresAt={b.holdExpiresAt} what="booking" />}
+        {/* Hero: where the booking is now, with a labelled five-step tracker. */}
+        <Div className="relative overflow-hidden rounded-card bg-gradient-to-br from-brand-600 to-brand-900 p-5 shadow-card">
+          <Span className="pointer-events-none absolute -right-10 -top-12 h-[150px] w-[150px] rounded-full bg-white/10" />
+          <Span className="pointer-events-none absolute -bottom-14 -left-8 h-[120px] w-[120px] rounded-full bg-white/5" />
           <Div className="flex-row items-center gap-3.5">
-            <Span className="flex-col h-[44px] w-[44px] shrink-0 items-center justify-center rounded-tile bg-white/15 ring-1 ring-inset  ring-white/20">
-              <Home className="h-[20px] w-[20px] text-white" strokeWidth={2.1} />
+            <Span className="flex-col h-[52px] w-[52px] shrink-0 items-center justify-center rounded-[16px] bg-white/20 ring-1 ring-inset ring-white/25">
+              <HeroIcon className="h-[24px] w-[24px] text-white" strokeWidth={2.1} />
             </Span>
             <Div className="min-w-0 flex-1">
-              <P className="text-title-sm text-white">
-                {cancelled ? 'Booking cancelled' : `Collection on ${b.date}`}
+              <P className="text-[11px] font-bold uppercase tracking-[.1em] text-white/60">{cancelled ? 'Cancelled' : LIVE && b.statusLabel ? b.statusLabel : STAGE_CAPTION[stage]}</P>
+              <P className="mt-0.5 text-title-md text-white">
+                {cancelled ? 'Booking cancelled' : finished && LIVE ? 'Your report is ready' : collected ? 'Sample collected' : onTheWay ? 'Technician on the way' : `Collection on ${b.date}`}
               </P>
-              <P className="mt-0.5 text-body-sm text-white/65">{[b.slot, tech].filter(Boolean).join(' · ')}</P>
+              <P className="mt-0.5 text-body-sm text-white/70">
+                {cancelled
+                  ? [b.date, b.slot].filter(Boolean).join(' · ')
+                  : finished && LIVE
+                    ? 'Open it below, and share it with your doctor'
+                    : collected
+                      ? `${b.stageTimes?.[2] ? `${b.stageTimes[2]} · ` : ''}report expected within 12 hours`
+                      : [b.slot, tech].filter(Boolean).join(' · ')}
+              </P>
             </Div>
           </Div>
-          <Div className="mt-3.5 flex-row items-center gap-1.5">
-            {[1, 2, 3, 4, 5].map((i) => (
-              <Span key={i} className={`h-[4px] flex-1 rounded-full ${i <= stage + 1 ? 'bg-white/90' : 'bg-white/25'}`} />
-            ))}
+
+          {!cancelled && (
+            <Div className="mt-5 flex-row items-start">
+              {TRACK_STEPS.map((label, i) => {
+                const st = stateFor(i)
+                return (
+                  <Div key={label} className="flex-1 items-center">
+                    <Div className="w-full flex-row items-center">
+                      <Span className={`h-[2px] flex-1 ${i === 0 ? 'bg-transparent' : st !== 'pending' ? 'bg-white/80' : 'bg-white/25'}`} />
+                      <Span
+                        className={`flex-col h-[22px] w-[22px] items-center justify-center rounded-full ${
+                          st === 'done' ? 'bg-white' : st === 'active' ? 'bg-white/25 ring-2 ring-white' : 'bg-white/15'
+                        }`}
+                      >
+                        {st === 'done' ? <Check className="h-[12px] w-[12px] text-brand-700" strokeWidth={3.4} /> : <Span className={`h-[6px] w-[6px] rounded-full ${st === 'active' ? 'bg-white' : 'bg-white/40'}`} />}
+                      </Span>
+                      <Span className={`h-[2px] flex-1 ${i === TRACK_STEPS.length - 1 ? 'bg-transparent' : stateFor(i + 1) !== 'pending' ? 'bg-white/80' : 'bg-white/25'}`} />
+                    </Div>
+                    <P className={`mt-1.5 text-center text-[10.5px] leading-[13px] ${st === 'pending' ? 'text-white/45' : 'font-semibold text-white'}`}>{label}</P>
+                  </Div>
+                )
+              })}
+            </Div>
+          )}
+
+          <Div className="mt-4 flex-row flex-wrap gap-2">
+            <Span className="flex-row items-center gap-1.5 rounded-chip bg-white/15 px-3 py-1.5">
+              <CalendarDays className="h-[13px] w-[13px] text-white/85" strokeWidth={2.2} />
+              <Span className="text-caption font-semibold text-white">{[b.date, b.slot].filter(Boolean).join(' · ')}</Span>
+            </Span>
+            <Span className="flex-row items-center gap-1.5 rounded-chip bg-white/15 px-3 py-1.5">
+              {b.method === 'Lab Visit' ? <Building2 className="h-[13px] w-[13px] text-white/85" strokeWidth={2.2} /> : <Home className="h-[13px] w-[13px] text-white/85" strokeWidth={2.2} />}
+              <Span className="text-caption font-semibold text-white">{b.method === 'Lab Visit' ? 'Lab visit' : 'Home collection'}</Span>
+            </Span>
           </Div>
-          <P className="mt-2 text-caption text-white/60">Step {stage + 1} of 5 · {LIVE && b.statusLabel ? b.statusLabel : STAGE_CAPTION[stage]}</P>
         </Div>
+
+        {/* Who is coming: their own card, with where they are in the visit. */}
+        {tech && !cancelled && b.method !== 'Lab Visit' ? (
+          <Card elevation="tile">
+            <Div className="flex-row items-center gap-3.5">
+              <Span className="flex-col h-[48px] w-[48px] shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-brand-500 to-brand-700">
+                <Span className="text-body font-bold text-white">{initials}</Span>
+              </Span>
+              <Div className="min-w-0 flex-1">
+                <P className="truncate text-title-sm text-ink-900">{tech}</P>
+                <P className="text-caption text-ink-500">Your phlebotomist</P>
+                <P className="text-caption tabular-nums text-ink-400">ID {b.technician.id}</P>
+              </Div>
+              <Span className={`rounded-chip px-2.5 py-1 text-caption font-bold ${collected ? 'bg-vital-50 text-vital-700' : onTheWay ? 'bg-caution-50 text-caution-700' : 'bg-brand-50 text-brand-700'}`}>
+                {collected ? 'Collected' : onTheWay ? 'On the way' : 'Assigned'}
+              </Span>
+              {!LIVE && (
+                <IconButton size={36} tone="brand" label="Call technician" onClick={() => showToast(`Calling ${b.technician.name}`, 'info', b.technician.mobile)}>
+                  <Phone className="h-[15px] w-[15px]" strokeWidth={2.3} />
+                </IconButton>
+              )}
+            </Div>
+          </Card>
+        ) : null}
+
+        {/* The code the technician asks for at the door: big, near the top, until the sample is taken. */}
+        {!cancelled && !finished && b.codeLocked ? (
+          <Card elevation="tile" className="ring-1 ring-inset ring-caution-200">
+            <Div className="flex-row items-start gap-3">
+              <Lock className="mt-[2px] h-[18px] w-[18px] shrink-0 text-caution-700" strokeWidth={2.2} />
+              <Div className="min-w-0 flex-1">
+                <P className="text-title-sm text-ink-900">Collection code locked</P>
+                <P className="mt-1 text-body-sm leading-[19px] text-ink-600">Too many wrong codes were entered. Our operations team will issue a new code; it appears here as soon as they do.</P>
+              </Div>
+            </Div>
+          </Card>
+        ) : !cancelled && !finished && b.collectionCode ? (
+          <CollectionCodeCard code={b.collectionCode} onTheWay={onTheWay} />
+        ) : null}
 
         {needsFastingReminder && (
           <Banner
@@ -941,25 +1160,62 @@ export function DiagnosticTrackingScreen() {
           />
         )}
 
+        {finished && !cancelled && (
+          <Button onClick={() => nav.navigate('lab-report', reportCode ? { params: { id: reportCode } } : undefined)} icon={<FileCheck className="h-[18px] w-[18px]" strokeWidth={2.2} />}>
+            View report
+          </Button>
+        )}
+
         <Card elevation="tile">
+          <P className="mb-3.5 text-[11px] font-bold uppercase tracking-[.1em] text-ink-500">Progress</P>
           <Timeline steps={steps} />
         </Card>
 
         <Card elevation="tile">
-          <P className="mb-2.5 text-title-sm text-ink-900">Booking details</P>
-          <KeyValue label="Test" value={b.testNames?.length ? b.testNames.join(', ') : test.short} />
-          <KeyValue label="Lab" value={b.labName ?? lab.name} />
-          {b.collectionCode && !cancelled && !finished && <KeyValue label="Collection code" value={b.collectionCode} />}
-          <KeyValue label={paidOnline ? 'Amount paid' : 'Pay in cash'} value={rupee(b.amount)} />
-          <Divider className="my-2.5" />
-          <Div className="flex-row items-start gap-2.5">
-            <MapPin className="mt-[2px] h-[15px] w-[15px] shrink-0 text-ink-400" strokeWidth={2.2} />
-            <P className="text-body-sm leading-[19px] text-ink-600">{b.address}</P>
+          <P className="mb-1 text-[11px] font-bold uppercase tracking-[.1em] text-ink-500">Booking details</P>
+          {[
+            { Icon: FlaskConical, label: (b.testNames?.length ?? 0) > 1 ? 'Tests' : 'Test', value: b.testNames?.length ? b.testNames.join(', ') : test.short },
+            { Icon: Building2, label: 'Lab', value: b.labName ?? lab.name },
+            { Icon: MapPin, label: b.method === 'Lab Visit' ? 'Your address' : 'Collection address', value: b.address },
+          ].map((row) => (
+            <Div key={row.label} className="flex-row items-start gap-3 border-b border-ink-100 py-3">
+              <Span className="flex-col h-[34px] w-[34px] shrink-0 items-center justify-center rounded-[10px] bg-ink-50">
+                <row.Icon className="h-[16px] w-[16px] text-ink-500" strokeWidth={2.1} />
+              </Span>
+              <Div className="min-w-0 flex-1">
+                <P className="text-caption text-ink-400">{row.label}</P>
+                <P className="mt-0.5 text-body-sm font-semibold leading-[19px] text-ink-900">{row.value}</P>
+              </Div>
+            </Div>
+          ))}
+          <Div className="flex-row items-center gap-3 pt-3">
+            <Span className="flex-col h-[34px] w-[34px] shrink-0 items-center justify-center rounded-[10px] bg-ink-50">
+              {paidOnline ? <CreditCard className="h-[16px] w-[16px] text-ink-500" strokeWidth={2.1} /> : <Banknote className="h-[16px] w-[16px] text-ink-500" strokeWidth={2.1} />}
+            </Span>
+            <Div className="min-w-0 flex-1">
+              <P className="text-caption text-ink-400">{paidOnline ? 'Amount paid' : collected || finished ? 'Amount' : 'Pay at collection'}</P>
+              <P className="mt-0.5 text-title-sm tabular-nums text-ink-900">{rupee(b.amount)}</P>
+            </Div>
+            <Span className={`rounded-chip px-2.5 py-1 text-caption font-bold ${paidOnline ? 'bg-vital-50 text-vital-700' : 'bg-caution-50 text-caution-700'}`}>
+              {paidOnline ? 'Paid online' : 'Cash / UPI at door'}
+            </Span>
           </Div>
+          <P className="mt-3 text-caption tabular-nums text-ink-400">Booking ID {b.id}</P>
         </Card>
 
+        <Btn onPress={() => nav.navigate('help')} accessibilityLabel="Get help with this booking" className="tap flex-row items-center gap-3 rounded-card bg-white px-4 py-3.5 shadow-tile">
+          <Span className="flex-col h-[34px] w-[34px] shrink-0 items-center justify-center rounded-[10px] bg-brand-50">
+            <LifeBuoy className="h-[16px] w-[16px] text-brand-600" strokeWidth={2.2} />
+          </Span>
+          <Div className="min-w-0 flex-1 items-start">
+            <P className="text-left text-body-sm font-bold text-ink-900">Need help with this booking?</P>
+            <P className="text-left text-caption text-ink-500">Chat or call KDC+ support</P>
+          </Div>
+          <ChevronRight className="h-[17px] w-[17px] shrink-0 text-ink-300" strokeWidth={2.4} />
+        </Btn>
+
         {canCancel && (
-          <Button variant="tertiary" className="!text-critical-600" onClick={() => setConfirming(true)}>
+          <Button variant="tertiary" className="!text-critical-600" onClick={() => setConfirming(true)} icon={<XCircle className="h-[16px] w-[16px] text-critical-600" strokeWidth={2.2} />}>
             Cancel booking
           </Button>
         )}
@@ -970,6 +1226,7 @@ export function DiagnosticTrackingScreen() {
           tone="critical"
           icon={<AlertTriangle className="h-[26px] w-[26px]" strokeWidth={2} />}
           title="Cancel this collection?"
+          onClose={() => setConfirming(false)}
           body={
             LIVE
               ? `${tech ? `${tech} is assigned for ${b.date}. ` : ''}${refund === null ? 'Checking what will be refunded…' : refund > 0 ? refundText(refund) : 'Nothing has been charged.'}`
@@ -1004,12 +1261,19 @@ export function LabReportScreen() {
   return LIVE ? <LiveLabReportScreen /> : <DemoLabReportScreen />
 }
 
-const FLAG_TONE = { normal: 'text-vital-700', borderline: 'text-caution-700', high: 'text-critical-600', low: 'text-critical-600' } as const
+/** Result value ink by flag: critical is the strongest tone; an unknown flag stays neutral (never "normal" green). */
+const FLAG_TONE: Record<LabFlagKind, string> = {
+  normal: 'text-vital-700',
+  borderline: 'text-caution-700',
+  low: 'text-critical-600',
+  high: 'text-critical-600',
+  critical: 'text-critical-700',
+  unknown: 'text-ink-900',
+}
 
 /**
  * Live: the report as the lab published it on KDC+: its results, the pathologist's summary and
- * any doctor's review. The signed document itself can't be opened in the app yet (that needs an
- * authenticated file viewer), so the files are listed, not shown.
+ * any doctor's review, and the lab's signed document (opened through flows/files.ts).
  */
 function LiveLabReportScreen() {
   const nav = useNav()
@@ -1021,7 +1285,8 @@ function LiveLabReportScreen() {
   const detail = useReportDetails((s) => s.byCode[code])
   const query = useQuery({ queryKey: ['lab-report', code], queryFn: () => loadReport(code), enabled: Boolean(code) })
   const ready = (detail?.status ?? summary?.status) === 'ready'
-  const fileNote = () => showToast('Opening report files in the app is coming soon', 'info', 'Ask KDC+ support for a copy meanwhile')
+  const opening = useFileViewer((s) => s.opening)
+  const openReportFile = (fileId: number) => void openFileOrToast(filePaths.labReport(code, fileId), `${code}.pdf`, 'We couldn’t open the report. Please try again.')
 
   return (
     <Screen background="bg-canvas" padBottom={false}>
@@ -1057,23 +1322,39 @@ function LiveLabReportScreen() {
               </Div>
             </Card>
 
+            {hasCriticalResult(detail.results) && (
+              <Banner
+                tone="critical"
+                icon={<AlertTriangle className="h-[16px] w-[16px]" strokeWidth={2.2} />}
+                title="A result is at a critical level"
+                body="Please contact your doctor today. If you feel unwell, get emergency care now."
+              />
+            )}
+
             {detail.results.length > 0 && (
               <Card elevation="tile">
                 <P className="mb-2 text-title-sm text-ink-900">Results</P>
-                {detail.results.map((x, i) => (
-                  <Div key={`${x.name}-${i}`} className={`flex-row items-start gap-3 py-2 ${i ? 'border-t border-ink-100' : ''}`}>
-                    <Div className="min-w-0 flex-1">
-                      <P className="text-body-sm font-semibold text-ink-900">{x.name}</P>
-                      {x.range && <P className="text-caption text-ink-400">Range {x.range}</P>}
+                {detail.results.map((x, i) => {
+                  const flag = labFlag(x.flag)
+                  return (
+                    <Div key={`${x.name}-${i}`} className={`flex-row items-start gap-3 py-2 ${i ? 'border-t border-ink-100' : ''}`}>
+                      <Div className="min-w-0 flex-1">
+                        <P className="text-body-sm font-semibold text-ink-900">{x.name}</P>
+                        {x.range && <P className="text-caption text-ink-400">Range {x.range}</P>}
+                      </Div>
+                      <Div className="shrink-0 items-end">
+                        <P className={`text-body-sm font-bold ${FLAG_TONE[flag.kind]}`}>
+                          {x.value} {x.unit ?? ''}
+                        </P>
+                        {flag.kind === 'critical' ? (
+                          <Span className="mt-0.5 rounded-full bg-critical-600 px-2 py-[1px] text-caption font-bold text-white">{flag.label}</Span>
+                        ) : (
+                          flag.label && <P className={`text-caption ${flag.kind === 'unknown' ? 'text-ink-400' : FLAG_TONE[flag.kind]}`}>{flag.label}</P>
+                        )}
+                      </Div>
                     </Div>
-                    <Div className="shrink-0 items-end">
-                      <P className={`text-body-sm font-bold ${FLAG_TONE[x.flag] ?? 'text-ink-900'}`}>
-                        {x.value} {x.unit ?? ''}
-                      </P>
-                      {x.flag !== 'normal' && <P className={`text-caption capitalize ${FLAG_TONE[x.flag]}`}>{x.flag}</P>}
-                    </Div>
-                  </Div>
-                ))}
+                  )
+                })}
               </Card>
             )}
 
@@ -1102,17 +1383,18 @@ function LiveLabReportScreen() {
                   {detail.files.map((f, i, arr) => (
                     <Btn
                       key={f.fileId}
-                      onPress={fileNote}
+                      onPress={() => openReportFile(f.fileId)}
+                      disabled={Boolean(opening)}
                       className={`tap flex-row w-full items-center gap-3.5 px-4 py-3.5 text-left ${i < arr.length - 1 ? 'border-b-[0.5px] border-ink-900/10' : ''}`}
                     >
                       <FileText className="h-[17px] w-[17px] text-critical-600" strokeWidth={2.1} />
                       <Span className="min-w-0 flex-1 text-body-lg font-semibold text-ink-900">
                         {f.primary ? 'Signed report' : 'Attachment'} · {f.pages} {f.pages === 1 ? 'page' : 'pages'}
                       </Span>
+                      <Span className="shrink-0 text-caption font-semibold text-brand-600">{opening === filePaths.labReport(code, f.fileId) ? 'Opening…' : 'Open'}</Span>
                     </Btn>
                   ))}
                 </Card>
-                <P className="mt-2 text-caption text-ink-400">Viewing the lab’s signed document in the app is coming soon.</P>
               </Div>
             )}
           </>

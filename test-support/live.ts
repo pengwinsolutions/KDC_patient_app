@@ -4,8 +4,8 @@
  * real KDC+ backend. They run only when pointed at a server:
  *   PATIENT_LIVE_URL=http://127.0.0.1:4100/api/v1 PATIENT_DATA=/path/p11d-data.json npx jest __tests__/live
  * PATIENT_DATA comes from the backend test kit (p11d-seed.mjs): the catalogue's codes, the MSG91
- * stand-in's SMS log (sign-in codes are read from it) and the Razorpay stand-in's control port
- * (Checkout's result is simulated with it). Each test file signs in its own patient.
+ * stand-in's SMS log (sign-in codes are read from it) and the Cashfree stand-in's control port
+ * (`cashfreeControl`: checkout's result is simulated with it). Each test file signs in its own patient.
  */
 import { execSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
@@ -67,16 +67,22 @@ export async function signIn(mobile: string, profile?: { name: string; dob?: str
 }
 
 /**
- * Stands in for Razorpay Checkout: the native SDK's `open` resolves with what the stand-in's
- * `/pay` returns for that order (a captured payment and its signature), in the SDK's snake_case.
- * `decline: true` rejects the way the SDK does when the patient's bank declines or they close it.
+ * Stands in for Cashfree checkout: the SDK's `doWebPayment` has the stand-in's `/pay` pay that
+ * order, then returns through onVerify, as the SDK does when checkout finishes.
+ * `decline: true` returns through onError the way the SDK does when the patient closes checkout.
  */
 export function simulateCheckout(opts: { decline?: boolean } = {}) {
-  const sdk = (require('react-native-razorpay') as { default: { open: jest.Mock } }).default
-  sdk.open.mockImplementation(async (options: { order_id: string }) => {
-    if (opts.decline) throw { code: 2, description: 'Payment cancelled by user' }
-    const cb = await (await fetch(`${data.rzpControl}/pay`, { method: 'POST', body: JSON.stringify({ orderId: options.order_id }) })).json()
-    return { razorpay_order_id: cb.razorpayOrderId, razorpay_payment_id: cb.razorpayPaymentId, razorpay_signature: cb.razorpaySignature }
+  const sdk = require('react-native-cashfree-pg-sdk') as typeof import('./cashfree')
+  sdk.CFPaymentGatewayService.doWebPayment.mockImplementation((session: { orderID: string }) => {
+    const cb = sdk.registered()
+    if (opts.decline) {
+      setTimeout(() => cb?.onError({ code: 'action_cancelled', message: 'payment has been cancelled' }, session.orderID), 0)
+      return
+    }
+    void fetch(`${data.cashfreeControl}/pay`, { method: 'POST', body: JSON.stringify({ orderId: session.orderID }) }).then(
+      () => cb?.onVerify(session.orderID),
+      (e) => cb?.onError({ code: 'network_error', message: String(e) }, session.orderID),
+    )
   })
-  return sdk.open
+  return sdk.CFPaymentGatewayService.doWebPayment
 }

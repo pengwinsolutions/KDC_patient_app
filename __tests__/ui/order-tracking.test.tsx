@@ -55,6 +55,15 @@ describe('order tracking: Wave 2 delivery', () => {
     expect(showToast).toHaveBeenCalledWith('Calling Ravi Kumar', 'info', '9000022001')
   })
 
+  it('a KDC+ fleet agent has no number: their agent code, and no Call button', async () => {
+    const r = await show({ ...base, status: 'out_for_delivery', fixedStage: 3, deliveryOtp: '4821', rider: { name: 'Imran Shaikh', mobile: null, agentCode: 'AG-0042' } })
+    const text = textOf(r.root)
+    expect(text).toContain('Imran Shaikh')
+    expect(text).toContain('KDC+ agent AG-0042')
+    expect(() => r.root.findByProps({ accessibilityLabel: 'Call rider' })).toThrow()
+    expect(text).not.toContain('Call rider')
+  })
+
   it('says the code is locked instead of showing it', async () => {
     const r = await show({ ...base, status: 'out_for_delivery', fixedStage: 3, deliveryOtp: null, deliveryCodeLocked: true })
     expect(textOf(r.root)).toContain('Your delivery code is locked')

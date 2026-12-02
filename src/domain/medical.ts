@@ -106,3 +106,32 @@ export function essentials(m: MedicalInfo): { label: string; done: boolean }[] {
 
 /** Relationship choices for the emergency contact. */
 export const EMERGENCY_RELATIONS = ['Spouse', 'Parent', 'Child', 'Sibling', 'Friend', 'Other']
+
+/* ------------------------------------------------------------ Lab result flags */
+
+/** The server's result flags (KDC_backend resultFlags), plus anything else it may send later. */
+export type LabFlagKind = 'normal' | 'borderline' | 'low' | 'high' | 'critical' | 'unknown'
+
+/**
+ * How a lab result's flag reads. A flag the app doesn't know is never shown as normal: it gets
+ * its own neutral "Unclassified" label, so nothing out of range can pass as fine.
+ */
+export function labFlag(flag: string | null | undefined): { kind: LabFlagKind; label: string | null } {
+  switch ((flag ?? '').trim().toLowerCase()) {
+    case 'normal':
+      return { kind: 'normal', label: null }
+    case 'borderline':
+      return { kind: 'borderline', label: 'Borderline' }
+    case 'low':
+      return { kind: 'low', label: 'Low' }
+    case 'high':
+      return { kind: 'high', label: 'High' }
+    case 'critical':
+      return { kind: 'critical', label: 'Critical' }
+    default:
+      return { kind: 'unknown', label: 'Unclassified' }
+  }
+}
+
+/** Whether any result is at a critical level (the report then leads with a warning). */
+export const hasCriticalResult = (results: { flag?: string | null }[]) => results.some((r) => labFlag(r.flag).kind === 'critical')

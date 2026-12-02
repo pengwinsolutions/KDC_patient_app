@@ -1,5 +1,3 @@
-# LiveKitWebRTC (consultation calls) is published here; keep the CocoaPods CDN for everything else.
-source 'https://github.com/livekit/podspecs.git'
 source 'https://cdn.cocoapods.org/'
 
 # Resolve react_native_pods.rb with node to allow for hoisting
@@ -20,6 +18,9 @@ end
 
 target 'PatientApp' do
   config = use_native_modules!
+
+  # Consultation calls (VideoSDK): the native RTC core the autolinked VideoSDKReactNative pod uses.
+  pod 'VideoSDKRTC', :podspec => '../node_modules/@videosdk.live/react-native-sdk/ios/VideoSDKRTC.podspec'
 
   use_react_native!(
     :path => config[:reactNativePath],

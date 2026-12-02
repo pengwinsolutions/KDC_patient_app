@@ -322,8 +322,8 @@ export function KeyValue({
   const toneCls = { default: 'text-ink-900', success: 'text-vital-700', critical: 'text-critical-600' }[tone]
   return (
     <Div className="flex-row items-start justify-between gap-6 py-[7px]">
-      <Span className="text-body text-ink-500">{label}</Span>
-      <Span className={`text-right text-body ${strong ? 'font-bold' : 'font-semibold'} ${toneCls}`}>{value}</Span>
+      <Span className="shrink-0 text-body text-ink-500">{label}</Span>
+      <Span className={`min-w-0 flex-1 text-right text-body ${strong ? 'font-bold' : 'font-semibold'} ${toneCls}`}>{value}</Span>
     </Div>
   )
 }
@@ -396,20 +396,24 @@ export function Tabs({
   )
 }
 
-export function Stepper({ value = 1, onChange, min = 1 }: { value?: number; onChange?: (v: number) => void; min?: number }) {
+export function Stepper({ value = 1, onChange, min = 1, max = Infinity }: { value?: number; onChange?: (v: number) => void; min?: number; max?: number }) {
   const [count, setCount] = useLocal(value, onChange)
+  const atMax = count >= max
   return (
     <Div className="flex-row h-[32px] items-center gap-0.5 rounded-[10px] bg-brand-50 p-0.5">
       <Btn
         onPress={() => setCount(Math.max(min, count - 1))}
+        accessibilityLabel="Decrease quantity"
         className="tap flex-col h-[28px] w-[28px] items-center justify-center rounded-[8px] text-brand-700"
       >
         <Minus className="h-[14px] w-[14px]" strokeWidth={2.6} />
       </Btn>
       <Span className="w-[22px] text-center text-body-sm font-bold tabular-nums text-ink-900">{count}</Span>
       <Btn
-        onPress={() => setCount(count + 1)}
-        className="tap flex-col h-[28px] w-[28px] items-center justify-center rounded-[8px] bg-white text-brand-700 shadow-tile"
+        onPress={() => !atMax && setCount(count + 1)}
+        disabled={atMax}
+        accessibilityLabel={atMax ? `Maximum ${max} per order` : 'Increase quantity'}
+        className={`tap flex-col h-[28px] w-[28px] items-center justify-center rounded-[8px] bg-white text-brand-700 shadow-tile ${atMax ? 'opacity-40' : ''}`}
       >
         <Plus className="h-[14px] w-[14px]" strokeWidth={2.6} />
       </Btn>

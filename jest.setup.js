@@ -28,14 +28,16 @@ jest.mock('react-native-keychain', () => {
   };
 });
 
-// Razorpay Checkout has no native module under Jest; contract tests replace `open` (see __tests__/live/).
-// LiveKit needs WebRTC native modules: tests use the controllable stand-in in test-support/livekit.tsx.
-jest.mock('@livekit/react-native', () => require('./test-support/livekit').reactNative);
-jest.mock('livekit-client', () => require('./test-support/livekit').client);
+// Cashfree checkout has no native module under Jest: a stand-in (test-support/cashfree.ts); tests drive `doWebPayment`.
+// VideoSDK needs its native RTC module: tests use the controllable stand-in in test-support/videosdk.tsx.
+jest.mock('@videosdk.live/react-native-sdk', () => require('./test-support/videosdk').module);
 // Firebase isn't configured in tests: push is off (src/notifications/push.ts is a no-op without an app).
 jest.mock('@react-native-firebase/app', () => ({ getApps: () => [] }));
 jest.mock('@react-native-firebase/messaging', () => ({}));
-jest.mock('react-native-razorpay', () => ({ __esModule: true, default: { open: jest.fn(async () => ({})) } }));
+jest.mock('react-native-cashfree-pg-sdk', () => require('./test-support/cashfree'));
+// NetInfo's own Jest stand-in: online, and listeners never fire unless a test calls them.
+jest.mock('@react-native-community/netinfo', () => require('@react-native-community/netinfo/jest/netinfo-mock.js'));
+// react-native-loader-kit: __mocks__/react-native-loader-kit.js draws a plain View.
 
 // Demo by default; with PATIENT_LIVE_URL the app's live layer talks to that backend (contract tests).
 jest.mock('./src/services/config', () => {

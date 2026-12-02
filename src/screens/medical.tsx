@@ -491,7 +491,7 @@ function MedicalEditor({ record, focus }: { record: ReturnType<typeof useMedical
                 })}
               </Div>
             </Field>
-            <FormInput control={control} name="emergencyMobile" label="Mobile" placeholder="98765 43210" keyboardType="phone-pad" prefix={<Span className="text-body-lg text-ink-500">+91</Span>} />
+            <FormInput control={control} name="emergencyMobile" mobile label="Mobile" placeholder="98765 43210" prefix={<Span className="text-body-lg text-ink-500">+91</Span>} />
           </Div>
         </Card>
       </Div>
@@ -507,6 +507,7 @@ function MedicalEditor({ record, focus }: { record: ReturnType<typeof useMedical
           tone="caution"
           icon={<AlertTriangle className="h-[26px] w-[26px]" strokeWidth={2} />}
           title="Discard your changes?"
+          onClose={() => setPendingLeave(null)}
           body="What you’ve changed on this screen hasn’t been saved."
           actions={
             <>

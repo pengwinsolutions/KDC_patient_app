@@ -7,6 +7,9 @@ import { RootNavigator } from './src/navigation/RootNavigator';
 import { ToastHost } from './src/components/ui/ToastHost';
 import { PushBannerHost } from './src/components/ui/PushBanner';
 import { DeviceFrame } from './src/components/ui/DeviceFrame';
+import { FileViewerHost } from './src/components/ui/FileViewerHost';
+import { AppGate } from './src/components/ui/AppGate';
+import { ConnectivityHost } from './src/components/ui/Offline';
 
 
 const queryClient = new QueryClient();
@@ -17,9 +20,13 @@ export default function App() {
       <SafeAreaProvider>
         <QueryClientProvider client={queryClient}>
           <DeviceFrame>
-            <RootNavigator />
+            <AppGate>
+              <RootNavigator />
+            </AppGate>
+            <ConnectivityHost />
             <ToastHost />
             <PushBannerHost />
+            <FileViewerHost />
           </DeviceFrame>
         </QueryClientProvider>
       </SafeAreaProvider>

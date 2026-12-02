@@ -70,6 +70,7 @@ import {
 } from '../domain/doctorSearch'
 import { MOCK_TODAY } from '../domain/schedule'
 import { LIVE } from '../services/config'
+import { modeOn, useAppConfig } from '../store/appConfig'
 import { useAvailability, useDoctorDetail, useDoctorReviews } from '../hooks/useCare'
 import { ApiErrorBody, NoResultsBody } from './states'
 
@@ -139,6 +140,8 @@ export function DoctorSearchScreen() {
     nav.navigate('doctor-list')
   }
 
+  const bookable = LIVE ? specialties.filter((s) => s.count > 0) : specialties
+
   return (
     <Screen background="bg-white" padBottom={false}>
       <Div className="pb-[112px]">
@@ -146,7 +149,7 @@ export function DoctorSearchScreen() {
           <P className="pt-4 text-title-lg text-ink-900">Find a doctor</P>
           <P className="mt-1 text-body text-ink-500">
             {LIVE
-              ? `${plural(doctors.length, 'verified specialist')} across ${plural(specialties.filter((s) => s.count > 0).length, 'department')}.`
+              ? `${plural(doctors.length, 'verified specialist')} across ${plural(bookable.length, 'department')}.`
               : '540+ verified specialists across 24 departments.'}
           </P>
           <Div className="mt-4 flex-row gap-2.5">
@@ -186,7 +189,8 @@ export function DoctorSearchScreen() {
 
         {!searching && (
         <>
-        {/* Recent searches */}
+        {/* Recent searches: only once there are some. */}
+        {recents.length > 0 && (
         <Div className="mt-5">
           <SectionHeader
             title="Recent searches"
@@ -210,12 +214,13 @@ export function DoctorSearchScreen() {
             ))}
           </Div>
         </Div>
+        )}
 
-        {/* Specialties */}
+        {/* Specialties: only departments with a doctor to book (an empty one is a dead end). */}
         <Div className="mt-6">
-          <SectionHeader title="Browse by specialty" subtitle={LIVE ? plural(specialties.length, 'department') : '24 departments'} className="pb-3" />
+          <SectionHeader title="Browse by specialty" subtitle={LIVE ? plural(bookable.length, 'department') : '24 departments'} className="pb-3" />
           <Div className=" grid-cols-3 gap-2.5 px-5">
-            {specialties.map((s) => {
+            {bookable.map((s) => {
               const Icon = SPEC_ICON[s.icon] ?? Stethoscope
               return (
                 <Btn
@@ -615,7 +620,10 @@ export function DoctorProfileScreen() {
       ]
   const recommend = LIVE ? (liveReviews?.recommendPct != null ? `${liveReviews.recommendPct}%` : '—') : `${d.recommendPct}%`
   const consults = LIVE && d.consults < 1000 ? String(d.consults) : `${(d.consults / 1000).toFixed(1)}k`
-  const liveMode: ConsultMode = d.modes?.includes(booking.mode) ? booking.mode : d.modes?.[0] ?? 'video'
+  // Live: only the modes this doctor offers and the admin hasn't switched off.
+  const features = useAppConfig((s) => s.features)
+  const offered = (d.modes ?? []).filter((m) => modeOn(m, features))
+  const liveMode: ConsultMode = offered.includes(booking.mode) ? booking.mode : offered[0] ?? d.modes?.[0] ?? 'video'
   const week = useAvailability(d.id, liveMode, MOCK_TODAY, 6).data
   const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
   const liveDays = (week?.days ?? []).map((x) => ({
@@ -635,12 +643,12 @@ export function DoctorProfileScreen() {
         { date: 9, dow: 'Thu', slots: 11 },
         { date: 10, dow: 'Fri', slots: 6 },
       ]
-  const fees = (LIVE ? d.modes ?? [] : (['video', 'audio', 'clinic'] as ConsultMode[]))
+  const fees = (LIVE ? offered : (['video', 'audio', 'clinic'] as ConsultMode[]))
   const lowest = LIVE ? Math.min(...fees.map((m) => d.fees[m]).filter((f) => f > 0), Infinity) : d.fees.audio
   const fromFee = Number.isFinite(lowest) ? lowest : 0
 
   return (
-    <Screen background="bg-canvas" padTop={false} padBottom={false}>
+    <Screen background="bg-canvas" padTop={false} padBottom={false} statusBackdrop="bg-ink-900">
       <Div className=" h-full overflow-y-auto pb-[120px]">
         {/* Hero */}
         <Div className="relative h-[330px] w-full overflow-hidden bg-ink-100">
@@ -681,6 +689,9 @@ export function DoctorProfileScreen() {
               <VerifiedMark size={18} />
             </Div>
             <P className="mt-1 text-body-lg font-medium text-white/85">{d.specialty}</P>
+            {!!d.moreSpecialties?.length && (
+              <P className="mt-0.5 text-body-sm text-white/75">Also: {d.moreSpecialties.join(', ')}</P>
+            )}
             <P className="mt-0.5 text-body-sm text-white/65">{d.qualification}</P>
             <Div className="mt-2.5 flex-row items-center gap-2 text-body-sm text-white/80">
               <Building2 className="h-[14px] w-[14px]" strokeWidth={2.1} />

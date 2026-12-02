@@ -17,6 +17,7 @@ import {
   ArrowUpRight,
   Clock,
   Home as HomeIcon,
+  Upload,
 } from '../components/primitives/icons'
 import { Screen } from '../components/ui/Screen'
 import { Deferred } from '../components/ui/Deferred'
@@ -40,6 +41,7 @@ import { orderPrescription } from '../flows/prescriptions'
 import { showToast } from '../store/toast'
 import { StateBlock } from '../components/ui/Feedback'
 import { LIVE } from '../services/config'
+import { featureOn, modeOn, useAppConfig } from '../store/appConfig'
 
 /** "Good morning / afternoon / evening" by the phone's clock (it said "Good morning" all day). */
 export function greeting(now: Date = new Date()): string {
@@ -66,15 +68,17 @@ const SERVICES = [
 
 const QUICK = [
   { label: 'Doctors', sub: LIVE ? 'Verified doctors' : '540+ verified', Icon: Stethoscope, screen: 'doctor-search' },
-  { label: 'Medicines', sub: 'Delivered today', Icon: Pill, screen: 'pharmacy' },
-  { label: 'Lab Tests', sub: 'Home collection', Icon: FlaskConical, screen: 'diagnostics' },
   { label: 'Records', sub: 'All in one place', Icon: FileText, screen: 'records' },
+  { label: 'Lab Reports', sub: 'Your results', Icon: Activity, screen: 'lab-reports', feature: 'diagnostics' },
+  { label: 'Upload Rx', sub: 'Order from it', Icon: Upload, screen: 'rx-upload', feature: 'pharmacy' },
 ]
 
 export function HomeScreen() {
   const nav = useNav()
   const appointments = useAppointments((s) => s.items)
   const upcoming = upcomingOf(appointments)[0]
+  // A consultation the doctor is running right now: the patient can rejoin it from the top of Home.
+  const liveCall = appointments.find((a) => a.callLive && a.mode !== 'clinic')
   const prescription = useCatalog((s) => s.prescription)
   const doctors = useCatalog((s) => s.doctors)
   const rxDoctor = getDoctor(prescription.doctorId)
@@ -88,6 +92,13 @@ export function HomeScreen() {
   const plan = planById(membership.planId)
   const saved = totalSaved(membership.ledger)
   const active = membership.status === 'active'
+  // Live: entry points an admin has switched off are hidden (config/public features).
+  const features = useAppConfig((s) => s.features)
+  const modes = SERVICES.filter((s) => modeOn(s.id, features))
+  const quick = QUICK.filter((q) => !q.feature || featureOn(q.feature, features))
+  const membershipOn = featureOn('membership', features)
+  const labOn = featureOn('diagnostics', features)
+  const pharmacyOn = featureOn('pharmacy', features)
   const openDoctor = (id: string) => {
     useBooking.getState().selectDoctor(id)
     nav.navigate('doctor-profile')
@@ -128,13 +139,36 @@ export function HomeScreen() {
           </Div>
         </Div>
 
+        {/* ------------------------------------------- Call in progress */}
+        {liveCall && (
+          <Div className="-mt-1 mb-5 px-5">
+            <Btn
+              onPress={() => nav.navigate('waiting-room', { params: { id: liveCall.id } })}
+              accessibilityLabel={`Rejoin your consultation with ${getDoctor(liveCall.doctorId).name}`}
+              className="tap flex-row items-center gap-3 rounded-card bg-vital-600 p-4 shadow-card"
+            >
+              <Span className="flex-col h-[44px] w-[44px] shrink-0 items-center justify-center rounded-[14px] bg-white/20">
+                {liveCall.mode === 'audio' ? <Phone className="h-[21px] w-[21px] text-white" strokeWidth={2.2} /> : <Video className="h-[21px] w-[21px] text-white" strokeWidth={2.2} />}
+              </Span>
+              <Div className="min-w-0 flex-1 items-start">
+                <Div className="flex-row items-center gap-1.5">
+                  <Span className="h-[7px] w-[7px] animate-pulse rounded-full bg-white" />
+                  <P className="text-[11px] font-bold uppercase tracking-[.08em] text-white/85">Consultation in progress</P>
+                </Div>
+                <P className="mt-0.5 truncate text-left text-body-lg font-bold text-white">{getDoctor(liveCall.doctorId).name} is on the call</P>
+              </Div>
+              <Span className="shrink-0 rounded-chip bg-white px-3.5 py-2 text-body-sm font-bold text-vital-700">Rejoin</Span>
+            </Btn>
+          </Div>
+        )}
+
         {/* ------------------------------------------ Consultation launcher */}
         <Div className="-mt-1 px-5">
           <P className="text-title-md text-ink-900">How can we help you today?</P>
           <P className="mt-1 text-body-sm text-ink-500">Choose how you would like to consult a doctor.</P>
 
           <Div className="mt-3.5  grid-cols-3 gap-2.5">
-            {SERVICES.map((s) => (
+            {modes.map((s) => (
               <Btn
                 key={s.id}
                 onPress={() => {
@@ -158,9 +192,74 @@ export function HomeScreen() {
           </Div>
         </Div>
 
+        {/* ----------------------------------------- Lab tests & medicines */}
+        {(labOn || pharmacyOn) && (
+          <Div className="mt-6 px-5">
+            <P className="text-title-md text-ink-900">Tests & medicines</P>
+            <P className="mt-1 text-body-sm text-ink-500">Lab tests at home and medicines to your door.</P>
+            <Div className={`mt-3.5 gap-2.5 ${labOn && pharmacyOn ? 'grid-cols-2 items-stretch' : ''}`}>
+              {labOn && (
+                <Btn
+                  onPress={() => nav.navigate('diagnostics')}
+                  accessibilityLabel="Book a lab test"
+                  className="tap relative min-h-[178px] flex-col overflow-hidden rounded-card bg-gradient-to-br from-vital-600 to-vital-700 p-4 text-left shadow-card"
+                >
+                  <Span className="pointer-events-none absolute -right-8 -top-8 h-[110px] w-[110px] rounded-full bg-white/10" />
+                  <Span className="pointer-events-none absolute -bottom-10 -left-6 h-[90px] w-[90px] rounded-full bg-white/5" />
+                  <Span className="flex-col h-[42px] w-[42px] items-center justify-center rounded-[13px] bg-white/20">
+                    <FlaskConical className="h-[21px] w-[21px] text-white" strokeWidth={2.2} />
+                  </Span>
+                  <P className="mt-3 text-body-lg font-bold leading-[21px] text-white">Book a lab test</P>
+                  <P className="mt-1 text-caption leading-[16px] text-white/80">Home sample collection, reports online</P>
+                  <Span className="min-h-[14px] flex-1" />
+                  <Span className="mt-auto flex-row items-center gap-1 self-start rounded-chip bg-white px-3 py-[7px] text-caption font-bold text-vital-700">
+                    Book now <ChevronRight className="h-[14px] w-[14px] text-vital-700" strokeWidth={2.8} />
+                  </Span>
+                </Btn>
+              )}
+              {pharmacyOn && (
+                <Btn
+                  onPress={() => nav.navigate('pharmacy')}
+                  accessibilityLabel="Order medicines"
+                  className="tap relative min-h-[178px] flex-col overflow-hidden rounded-card bg-gradient-to-br from-brand-600 to-brand-800 p-4 text-left shadow-card"
+                >
+                  <Span className="pointer-events-none absolute -right-8 -top-8 h-[110px] w-[110px] rounded-full bg-white/10" />
+                  <Span className="pointer-events-none absolute -bottom-10 -left-6 h-[90px] w-[90px] rounded-full bg-white/5" />
+                  <Span className="flex-col h-[42px] w-[42px] items-center justify-center rounded-[13px] bg-white/20">
+                    <Pill className="h-[21px] w-[21px] text-white" strokeWidth={2.2} />
+                  </Span>
+                  <P className="mt-3 text-body-lg font-bold leading-[21px] text-white">Order medicines</P>
+                  <P className="mt-1 text-caption leading-[16px] text-white/80">Delivered to your door from trusted pharmacies</P>
+                  <Span className="min-h-[14px] flex-1" />
+                  <Span className="mt-auto flex-row items-center gap-1 self-start rounded-chip bg-white px-3 py-[7px] text-caption font-bold text-brand-700">
+                    Order now <ChevronRight className="h-[14px] w-[14px] text-brand-700" strokeWidth={2.8} />
+                  </Span>
+                </Btn>
+              )}
+            </Div>
+            {pharmacyOn && (
+              <Btn
+                onPress={() => nav.navigate('rx-upload')}
+                accessibilityLabel="Upload a prescription to order medicines"
+                className="tap mt-2.5 flex-row items-center gap-3 rounded-card bg-white px-4 py-3 shadow-tile"
+              >
+                <Span className="flex-col h-[34px] w-[34px] shrink-0 items-center justify-center rounded-[10px] bg-brand-50">
+                  <Upload className="h-[16px] w-[16px] text-brand-600" strokeWidth={2.2} />
+                </Span>
+                <Div className="min-w-0 flex-1 items-start">
+                  <P className="text-left text-body-sm font-bold text-ink-900">Have a prescription?</P>
+                  <P className="text-left text-caption text-ink-500">Upload it and we’ll prepare your order</P>
+                </Div>
+                <ChevronRight className="h-[17px] w-[17px] shrink-0 text-ink-300" strokeWidth={2.4} />
+              </Btn>
+            )}
+          </Div>
+        )}
+
         {/* ------------------------------------------------------ Membership */}
         {/* A member's entry point reports what the plan has returned; it is a
             statement of value, not an advertisement. */}
+        {membershipOn && (
         <Div className="mt-6 px-5">
           <Btn
             onPress={() => nav.navigate(membershipEntryScreen(membership.status))}
@@ -188,6 +287,7 @@ export function HomeScreen() {
             </Span>
           </Btn>
         </Div>
+        )}
 
         {/* -------------------------------------------- Upcoming appointment */}
         <Div className="mt-6 px-5">
@@ -216,7 +316,7 @@ export function HomeScreen() {
         {/* ----------------------------------------------------- Quick grid */}
         <Div className="mt-6 px-5">
           <Div className=" grid-cols-4 gap-2.5">
-            {QUICK.map((q) => (
+            {quick.map((q) => (
               <Btn
                 key={q.label}
                 onPress={() => nav.navigate(q.screen)}

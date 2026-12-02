@@ -1,7 +1,10 @@
 import { Btn, Div, Span } from '../primitives/index'
-import React, { useContext } from 'react'
-import { FooterLayout, footerInset } from './Screen'
-import { Loader2 } from '../primitives/icons'
+import React, { useContext, useEffect } from 'react'
+import { Platform } from 'react-native'
+import { SafeAreaInsetsContext } from 'react-native-safe-area-context'
+import { DEVICE, FooterLayout } from './Screen'
+import { Loader } from './Loader'
+import { colors } from '../primitives/tokens'
 
 type Variant = 'primary' | 'secondary' | 'tertiary' | 'text' | 'danger' | 'success' | 'onDark' | 'light'
 type Size = 'lg' | 'md' | 'sm'
@@ -18,6 +21,18 @@ const variants: Record<Variant, string> = {
   success: 'bg-vital-600 text-white active:bg-vital-700',
   onDark: 'bg-white/14 text-white ring-1 ring-inset  ring-white/22  active:bg-white/22',
   light: 'bg-white text-ink-900 shadow-[0_8px_24px_-10px_rgba(0,0,0,.6)] active:bg-ink-50',
+}
+
+/** The loader takes each variant's text colour. */
+const spinnerColor: Record<Variant, string> = {
+  primary: '#FFFFFF',
+  secondary: colors['brand-700'],
+  tertiary: colors['brand-600'],
+  text: colors['brand-600'],
+  danger: '#FFFFFF',
+  success: '#FFFFFF',
+  onDark: '#FFFFFF',
+  light: colors['brand-600'],
 }
 
 const sizes: Record<Size, string> = {
@@ -53,7 +68,7 @@ export function Button({
       {...rest}
     >
       {loading ? (
-        <Loader2 className="h-[18px] w-[18px] animate-spinSlow" />
+        <Loader size="sm" color={spinnerColor[variant]} />
       ) : (
         <>
           {icon}
@@ -98,23 +113,37 @@ export function IconButton({
   )
 }
 
+/**
+ * Space under a sticky bar's buttons: the live safe-area inset (the system navigation bar or
+ * home indicator, read when the screen draws, not just at launch) plus a clear gap above it,
+ * so the primary button never sits on the bar.
+ */
+export function stickyBarBottom(liveInset?: number | null): number {
+  const inset = Math.max(liveInset ?? 0, Platform.OS === 'ios' ? 0 : DEVICE.safeBottom)
+  return Platform.OS === 'ios' ? Math.max(inset, 14) + 8 : inset + 22
+}
+
 /** Sticky bottom action bar — the standard place for a screen's primary CTA. */
 export function StickyBar({
   children,
   className = '',
-  blur = true,
+  blur: _blur = true,
 }: {
   children: React.ReactNode
   className?: string
   blur?: boolean
 }) {
   const reportHeight = useContext(FooterLayout)
+  const liveBottom = useContext(SafeAreaInsetsContext)?.bottom
+  // Gone (e.g. the cart emptied): the screen stops keeping room for it.
+  useEffect(() => () => reportHeight?.(0), [reportHeight])
   return (
     <Div
       className={`absolute inset-x-0 bottom-0 z-30 border-t border-ink-100 px-5 pt-3.5 ${
-        blur ? 'bg-white/92 ' : 'bg-white'
+        // Solid: React Native has no backdrop blur, so a see-through bar shows the page behind it.
+        'bg-white'
       } ${className}`}
-      style={{ paddingBottom: footerInset() }}
+      style={{ paddingBottom: stickyBarBottom(liveBottom) }}
       // Its Screen keeps the end of the page above this height.
       onLayout={(e: { nativeEvent: { layout: { height: number } } }) => reportHeight?.(e.nativeEvent.layout.height)}
     >

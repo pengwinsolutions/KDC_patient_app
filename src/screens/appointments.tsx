@@ -23,11 +23,29 @@ import { appointmentById, isUpcoming, upcomingOf, useAppointments } from '../sto
 import { useBooking } from '../store/booking'
 import { getDoctor } from '../store/catalog'
 import { showToast } from '../store/toast'
+import { openInvoiceFor } from '../flows/files'
 import { cancellationDeadline, consultMinutes } from '../domain/schedule'
 import type { Appointment } from '../types'
 import { LIVE } from '../services/config'
 import { careRules } from '../services/live/doctors'
 import { useCall } from '../store/call'
+import { syncOne } from '../services/live/sync'
+
+/**
+ * Live: the server's appointments (and prescriptions), reloaded when the list opens, every 30 s
+ * while it's showing and on pull-to-refresh. A consultation the doctor ended, or a prescription
+ * issued, then moves on without restarting the app.
+ */
+const reloadAppointments = () => syncOne('appointments', 'prescriptions').catch(() => undefined)
+
+function useLiveAppointmentsRefresh() {
+  React.useEffect(() => {
+    if (!LIVE) return
+    void reloadAppointments()
+    const timer = setInterval(() => void reloadAppointments(), 30_000)
+    return () => clearInterval(timer)
+  }, [])
+}
 
 /** Live: the payment line the server reports for this appointment. */
 const PAYMENT_LABEL: Record<string, { label: string; tone: 'success' | 'caution' | 'neutral' }> = {
@@ -60,6 +78,7 @@ export function AppointmentListScreen() {
   const upcoming = upcomingOf(appointments)
   const completed = appointments.filter((a) => a.status === 'completed')
   const cancelled = appointments.filter((a) => a.status === 'cancelled')
+  useLiveAppointmentsRefresh()
   const open = (a: Appointment) => nav.navigate('appointment-detail', { params: { id: a.id } })
   const join = (a: Appointment) =>
     a.mode === 'clinic'
@@ -67,7 +86,7 @@ export function AppointmentListScreen() {
       : nav.navigate('waiting-room', { params: { id: a.id } })
 
   return (
-    <Screen background="bg-canvas" padBottom={false}>
+    <Screen background="bg-canvas" padBottom={false} onRefresh={LIVE ? reloadAppointments : undefined}>
       <Div className="sticky z-30 bg-white" style={{ marginTop: -DEVICE.safeTop, paddingTop: DEVICE.safeTop, top: -DEVICE.safeTop }}>
         <P className="px-5 pb-3 pt-4 text-title-lg text-ink-900">Appointments</P>
         <Div className="px-5 pb-3.5">
@@ -88,7 +107,7 @@ export function AppointmentListScreen() {
           <StateBlock
             tone="brand"
             icon={<Clock className="h-[32px] w-[32px]" strokeWidth={1.8} />}
-            title="No appointments yet"
+            title={completed.length ? 'No upcoming appointments' : 'No appointments yet'}
             body="When you book a consultation it will appear here, with everything you need to join it."
             primary={<Button onClick={() => nav.navigate('doctor-search', { tab: 'doctors' })}>Find a doctor</Button>}
           />
@@ -105,7 +124,9 @@ export function AppointmentListScreen() {
 
         {segment === 'upcoming' && upcoming.length > 1 && (
           <Div>
-            <P className="mb-2.5 text-caption font-bold uppercase tracking-[.08em] text-ink-400">Later this week</P>
+            <P className="mb-2.5 text-caption font-bold uppercase tracking-[.08em] text-ink-400">
+              {upcoming.slice(1).every((a) => a.date.startsWith('Today')) ? 'Later today' : 'Coming up'}
+            </P>
             <Div className="gap-2.5">
               {upcoming.slice(1).map((a) => (
                 <AppointmentCard key={a.id} appointment={a} onClick={() => open(a)} />
@@ -114,7 +135,8 @@ export function AppointmentListScreen() {
           </Div>
         )}
 
-        {segment !== 'cancelled' && completed.length > 0 && (
+        {/* Completed visits only under Completed: Upcoming is what's still to come. */}
+        {segment === 'completed' && completed.length > 0 && (
           <Div>
             <P className="mb-2.5 text-caption font-bold uppercase tracking-[.08em] text-ink-400">Past consultations</P>
             <Div className="gap-2.5">
@@ -123,6 +145,10 @@ export function AppointmentListScreen() {
               ))}
             </Div>
           </Div>
+        )}
+
+        {segment === 'completed' && completed.length === 0 && (
+          <StateBlock compact icon={<Clock className="h-[26px] w-[26px]" strokeWidth={1.9} />} title="No completed consultations yet" />
         )}
 
         {segment === 'cancelled' && (
@@ -166,6 +192,11 @@ export function AppointmentDetailScreen() {
   const nav = useNav()
   const items = useAppointments((s) => s.items)
   const a = appointmentById(items, nav.params.id)
+  const id: string | undefined = nav.params.id
+  // Live: opened from a notification or an old list, so load its current state from the server.
+  React.useEffect(() => {
+    if (LIVE && id) void useAppointments.getState().complete(id).catch(() => undefined)
+  }, [id])
   const d = getDoctor(a.doctorId)
   const { Icon, verb } = MODE[a.mode]
   const total = a.fee + a.platformFee - a.discount
@@ -296,16 +327,23 @@ export function AppointmentDetailScreen() {
           )}
           {LIVE && a.lateFee ? <KeyValue label="Late-cancellation fee" value={rupee(a.lateFee)} /> : null}
           {a.paidVia ? <P className="mt-2 text-caption text-ink-400">{a.paidVia}</P> : null}
-          {/* Live: invoices need a file viewer, which the app doesn't have yet. */}
-          {!LIVE && (
-            <Btn
-              onPress={() => showToast('Invoice saved to Files', 'success', `${a.bookingId}.pdf`)}
-              className="tap mt-3 flex-row items-center gap-2 text-body-sm font-semibold text-brand-600"
-            >
-              <Receipt className="h-[15px] w-[15px]" strokeWidth={2.2} /> Download invoice
-            </Btn>
-          )}
+          {/* Live: the server's invoice PDF for this booking (flows/files.ts). */}
+          <Btn
+            onPress={() => (LIVE ? void openInvoiceFor(a.bookingId) : showToast('Invoice saved to Files', 'success', `${a.bookingId}.pdf`))}
+            className="tap mt-3 flex-row items-center gap-2 text-body-sm font-semibold text-brand-600"
+          >
+            <Receipt className="h-[15px] w-[15px]" strokeWidth={2.2} /> Download invoice
+          </Btn>
         </Card>
+
+        {a.prescriptionPending && (
+          <Banner
+            tone="brand"
+            icon={<Clock className="h-[16px] w-[16px]" strokeWidth={2.2} />}
+            title="Prescription on the way"
+            body="Your doctor is finishing the consultation notes. We’ll notify you as soon as the prescription is ready."
+          />
+        )}
 
         {canCancel && (
           <Banner
@@ -347,7 +385,7 @@ export function AppointmentDetailScreen() {
       {upcoming && a.mode !== 'clinic' && (
         <StickyBar>
           <Button onClick={() => nav.navigate('waiting-room', { params: { id: a.id } })} icon={<Icon className="h-[18px] w-[18px]" strokeWidth={2.2} />}>
-            Join Waiting Room
+            {a.callLive ? 'Rejoin call' : 'Join Waiting Room'}
           </Button>
         </StickyBar>
       )}

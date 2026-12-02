@@ -47,6 +47,20 @@ export function lastFailedAttempt(attempts: DeliveryAttempt[] | undefined): Deli
   return failed.length ? failed.reduce((a, b) => (b.attempt > a.attempt ? b : a)) : null
 }
 
+/**
+ * The pharmacist turned the uploaded prescription down: the server cancels the order with
+ * "Prescription not valid: <the pharmacist's note>".
+ */
+export const isRxRejected = (order: Pick<PharmacyOrder, 'cancelled' | 'status' | 'cancelReason'>) =>
+  Boolean(order.cancelled && order.status !== 'returned' && /^prescription not valid/i.test(order.cancelReason ?? ''))
+
+/** The pharmacist's note on a rejected prescription, without the server's prefix. */
+export const rxRejectionNote = (reason: string | undefined) => (reason ?? '').replace(/^prescription not valid:?\s*/i, '').trim() || null
+
+/** Live: a prescription the pharmacist hasn't checked yet holds the order. */
+export const awaitsRxCheck = (order: Pick<PharmacyOrder, 'cancelled' | 'status' | 'rxRequired' | 'rxVerified'>) =>
+  !order.cancelled && order.rxRequired === true && order.rxVerified === false && (order.status === 'placed' || order.status === 'pending_payment')
+
 /** Why a returned order came back, without the server's "Returned to store: " prefix. */
 export const returnReason = (reason: string | undefined) => (reason ?? '').replace(/^Returned to store:\s*/i, '').trim() || null
 
@@ -79,7 +93,15 @@ export function pharmacyRow(order: PharmacyOrder, medicineName: (id: string) => 
       kind: 'pharmacy',
       title: `${count} ${count === 1 ? 'medicine' : 'medicines'}`,
       sub: names,
-      when: returned && order.refundAmount ? `Returned · ₹${order.refundAmount.toLocaleString('en-IN')} refund on its way` : order.placed,
+      when: returned
+        ? order.refundAmount
+          ? `Returned · ₹${order.refundAmount.toLocaleString('en-IN')} refund on its way`
+          : order.placed
+        : isRxRejected(order)
+          ? `Prescription not accepted${order.refundAmount ? ` · ₹${order.refundAmount.toLocaleString('en-IN')} refund on its way` : ''}`
+          : order.refundAmount
+            ? `Cancelled · ₹${order.refundAmount.toLocaleString('en-IN')} refund on its way`
+            : order.placed,
       amount: order.amount,
       status: order.statusLabel ?? (returned ? PHARMACY_STATUS_LABEL.returned : 'Cancelled'),
       tone: returned ? 'critical' : 'neutral',
@@ -94,8 +116,9 @@ export function pharmacyRow(order: PharmacyOrder, medicineName: (id: string) => 
     sub: names,
     when: !delivered && order.status === 'out_for_delivery' && order.deliveryOtp ? `On the way · delivery code ${order.deliveryOtp}` : order.etaWhen,
     amount: order.amount,
-    status: delivered ? 'Delivered' : order.statusLabel ?? PHARMACY_STAGES[currentStage(order, now)],
-    tone: delivered ? 'success' : isDeliveryFailed(order) ? 'caution' : 'brand',
+    // Live: the server's stage ("Finding a pharmacy", "Pharmacist checking prescription"…), as it is.
+    status: delivered ? 'Delivered' : order.statusLabel ?? (awaitsRxCheck(order) && order.status === 'placed' ? 'Checking prescription' : PHARMACY_STAGES[currentStage(order, now)]),
+    tone: delivered ? 'success' : isDeliveryFailed(order) || order.status === 'pending_payment' ? 'caution' : 'brand',
     live: !delivered,
     screen: 'order-tracking',
   }
@@ -310,3 +333,11 @@ export const CHANGE_ACTION_LABEL: Record<ChangeLine['action'], string> = { subst
 /** "−₹18", "+₹25", "No change" for a paise difference. */
 export const signedRupees = (p: number) => (p === 0 ? 'No change' : `${p < 0 ? '−' : '+'}${rs(Math.abs(p))}`)
 export const paiseRupees = rs
+
+/** What the patient can still cancel in the app: before the pharmacy packs it (KDC_backend PATIENT_CANCELLABLE). */
+export const PATIENT_CANCELLABLE = ['pending_payment', 'placed', 'confirmed'] as const
+export const canPatientCancel = (order: Pick<PharmacyOrder, 'cancelled' | 'status'>) =>
+  !order.cancelled && (PATIENT_CANCELLABLE as readonly string[]).includes(order.status ?? '')
+
+/** Why the patient is cancelling (sent as the optional reason; "Other" lets them write it). */
+export const CANCEL_REASONS = ['Ordered by mistake', 'Found it elsewhere', 'Delivery too late', 'Other'] as const

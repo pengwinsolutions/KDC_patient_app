@@ -2,6 +2,8 @@ import {
   addEntry,
   bmi,
   essentials,
+  hasCriticalResult,
+  labFlag,
   ITEM_MAX_LENGTH,
   LIST_MAX_ITEMS,
   measureError,
@@ -74,4 +76,25 @@ test('essentials: blood group, measurements and an emergency contact', () => {
   expect(essentials(empty).filter((e) => e.done)).toHaveLength(0)
   const full = { ...empty, bloodGroup: 'O-', height: '172 cm', weight: '68 kg', emergency: { name: 'Asha', relation: 'Spouse', mobile: '98765 43210' } }
   expect(essentials(full).every((e) => e.done)).toBe(true)
+})
+
+describe('lab result flags', () => {
+  it('reads every server flag, critical included, and low as low', () => {
+    expect(['normal', 'borderline', 'low', 'high', 'critical'].map((f) => labFlag(f))).toEqual([
+      { kind: 'normal', label: null },
+      { kind: 'borderline', label: 'Borderline' },
+      { kind: 'low', label: 'Low' },
+      { kind: 'high', label: 'High' },
+      { kind: 'critical', label: 'Critical' },
+    ])
+  })
+
+  it('never reads an unknown or missing flag as normal', () => {
+    for (const f of ['panic', '', null, undefined]) expect(labFlag(f)).toEqual({ kind: 'unknown', label: 'Unclassified' })
+  })
+
+  it('spots a critical value among the results', () => {
+    expect(hasCriticalResult([{ flag: 'high' }, { flag: 'critical' }])).toBe(true)
+    expect(hasCriticalResult([{ flag: 'high' }, { flag: 'low' }, { flag: 'weird' }])).toBe(false)
+  })
 })

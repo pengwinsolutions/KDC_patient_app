@@ -27,6 +27,7 @@ import type { Appointment, ConsultMode, Doctor, Lab, LabTest, Medicine, Notifica
 import { getDoctor } from '../../store/catalog'
 import { useListQty } from '../../store/cart'
 import { usePricing } from '../../hooks/usePricing'
+import { MAX_QTY_PER_ITEM } from '../../domain/catalogue'
 import { PlusTag } from '../ui/Membership'
 import { plural } from '../../domain/plural'
 
@@ -217,7 +218,7 @@ export function AppointmentCard({
             onPress={onPrimary}
             className="tap h-[44px] flex-[1.35] rounded-ctl bg-white text-body font-bold text-brand-700"
           >
-            {appointment.mode === 'clinic' ? 'Get directions' : 'Join waiting room'}
+            {appointment.mode === 'clinic' ? 'Get directions' : appointment.callLive ? 'Rejoin call' : 'Join waiting room'}
           </Btn>
         </Div>
       </Div>
@@ -253,7 +254,13 @@ export function AppointmentCard({
         <ChevronRight className="ml-auto h-[16px] w-[16px] text-ink-300" />
       </Div>
 
-      {appointment.reason && <P className="mt-2.5 text-caption text-critical-600">{appointment.reason}</P>}
+      {appointment.prescriptionPending && (
+        <P className="mt-2.5 text-caption font-semibold text-brand-600">Your doctor is preparing the prescription</P>
+      )}
+      {appointment.reason && (
+        // Red only for why it was cancelled; otherwise it is the patient's own reason for the visit.
+        <P className={`mt-2.5 text-caption ${appointment.status === 'cancelled' ? 'text-critical-600' : 'text-ink-500'}`}>{appointment.reason}</P>
+      )}
     </Card>
   )
 }
@@ -304,7 +311,7 @@ export function MedicineCard({
   onQty?: (n: number) => void
   onClick?: () => void
 }) {
-  const off = Math.round(((medicine.mrp - medicine.price) / medicine.mrp) * 100)
+  const off = medicine.mrp > medicine.price ? Math.round(((medicine.mrp - medicine.price) / medicine.mrp) * 100) : 0
   const { memberPrice } = usePricing()
   const listQty = useListQty(medicine.id)
   const shownQty = qty ?? listQty
@@ -351,9 +358,19 @@ export function MedicineCard({
             )}
           </Div>
           {!medicine.inStock ? (
-            <Span className="text-caption font-semibold text-critical-600">Out of stock</Span>
+            qty && onQty ? (
+              // In the cart but sold out: say so, and let it be taken out (a stepper would add more).
+              <Div className="flex-row items-center gap-2">
+                <Span className="text-caption font-semibold text-critical-600">Out of stock</Span>
+                <Button size="sm" variant="tertiary" block={false} onClick={() => onQty(0)} className="px-3" accessibilityLabel={`Remove ${medicine.name}`}>
+                  Remove
+                </Button>
+              </Div>
+            ) : (
+              <Span className="text-caption font-semibold text-critical-600">Out of stock</Span>
+            )
           ) : shownQty ? (
-            <Stepper value={shownQty} onChange={onQty} min={0} />
+            <Stepper value={shownQty} onChange={onQty} min={0} max={MAX_QTY_PER_ITEM} />
           ) : (
             <Button size="sm" variant="secondary" block={false} onClick={onAdd} className="px-4">
               Add
@@ -423,12 +440,15 @@ export function LabCard({
   selected,
   onClick,
   price,
+  noHomeAt,
 }: {
   lab: Lab
   selected?: boolean
   onClick?: () => void
   /** Price of the chosen test at this lab; defaults to the lab's listed rate. */
   price?: number
+  /** Live: the collection address's pincode, when this lab doesn't collect at home there. */
+  noHomeAt?: string
 }) {
   return (
     <Btn
@@ -459,9 +479,14 @@ export function LabCard({
           </P>
         </Div>
       </Div>
-      {lab.homeCollection && (
+      {lab.homeCollection && !noHomeAt && (
         <Div className="mt-3 flex-row items-center gap-1.5 border-t border-ink-100 pt-2.5 text-caption font-medium text-vital-700">
           <Home className="h-[12px] w-[12px]" strokeWidth={2.3} /> Free home sample collection available
+        </Div>
+      )}
+      {noHomeAt && (
+        <Div className="mt-3 flex-row items-center gap-1.5 border-t border-ink-100 pt-2.5 text-caption font-medium text-ink-500">
+          <Home className="h-[12px] w-[12px]" strokeWidth={2.3} /> No home collection at {noHomeAt}: lab visit only
         </Div>
       )}
     </Btn>

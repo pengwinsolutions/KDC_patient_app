@@ -25,6 +25,8 @@ export interface AppointmentView {
   reason: string | null
   lateMinutes: number | null
   prescriptionCode: string | null
+  /** The doctor ended the call and is finishing the notes / prescription. */
+  awaitingNotes?: boolean
   cancellation: { by: string | null; reason: string | null; at: string | null; lateFee: number | null; refundAmount: number | null } | null
   doctor: { code: string; name: string; specialty: string | null; photoUrl: string | null; clinic: { name: string | null; address: string | null; city: string | null } | null } | null
   member: { id: number; name: string; relation: string } | null
@@ -57,7 +59,9 @@ function cancelReason(v: AppointmentView): string | undefined {
   if (v.status !== 'cancelled' || !v.cancellation) return undefined
   const who = BY[v.cancellation.by ?? ''] ?? 'Cancelled'
   const refund = num(v.cancellation.refundAmount)
-  return refund > 0 ? `${who} · ₹${refund} refunded to source` : v.cancellation.reason ? `${who} · ${v.cancellation.reason}` : who
+  // The system's reason is the explanation (e.g. "The doctor did not join"); keep it beside the refund.
+  const why = v.cancellation.by === 'system' && v.cancellation.reason ? `${v.cancellation.reason} · ` : ''
+  return refund > 0 ? `${who} · ${why}₹${refund} refunded to source` : v.cancellation.reason ? `${who} · ${v.cancellation.reason}` : who
 }
 
 /** A doctor this patient has seen, known to the catalogue even if they've left the directory. */
@@ -83,7 +87,11 @@ export function toAppointment(v: AppointmentView): Appointment {
     date: formatAppointmentDate(day),
     dateIso: v.date,
     time: from24h(v.time),
-    status: STATUS[v.status],
+    // Once the doctor has ended the call the visit is over for the patient, even while the notes are finished.
+    status: v.awaitingNotes ? 'completed' : STATUS[v.status],
+    prescriptionPending: v.awaitingNotes ? true : undefined,
+    // The doctor has started and the call is still running: the patient can rejoin it.
+    callLive: v.status === 'in_progress' && !v.awaitingNotes ? true : undefined,
     fee: num(v.bill.fee),
     platformFee: num(v.bill.platformFee),
     discount: num(v.bill.memberDiscount),
@@ -156,4 +164,26 @@ export async function holdAppointment(body: { doctorCode: string; memberId: numb
     time: to24h(body.time),
     ...(body.reason ? { reason: body.reason } : {}),
   })
+}
+
+/** What the server will charge for a booking (POST patient/appointments/price), before anything is held. */
+export interface ConsultPrice {
+  fee: number
+  platformFee: number
+  memberDiscount: number
+  discountLabel: string | null
+  isFollowUp: boolean
+  total: number
+  free: boolean
+}
+
+export async function priceAppointment(body: { doctorCode: string; memberId: number; mode: ConsultMode; date: CalendarDate; time: string }): Promise<ConsultPrice> {
+  const p = await api.post<ConsultPrice>('patient/appointments/price', {
+    doctorCode: body.doctorCode,
+    memberId: body.memberId,
+    mode: body.mode,
+    date: toIso(body.date),
+    time: to24h(body.time),
+  })
+  return { ...p, fee: num(p.fee), platformFee: num(p.platformFee), memberDiscount: num(p.memberDiscount), total: num(p.total) }
 }

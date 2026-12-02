@@ -26,12 +26,13 @@ import { Button, StickyBar } from '../components/ui/Button'
 import { Avatar, Card, KeyValue, MetaChip, SectionHeader, StatusBadge, Divider, VerifiedMark } from '../components/ui/Display'
 import { Calendar, SlotGroup } from '../components/ui/Scheduling'
 import { Banner, Modal } from '../components/ui/Feedback'
+import { Loader } from '../components/ui/Loader'
 import { MODE, PaymentMethodRow } from '../components/cards/index'
 import { Logo, EcgLine } from '../components/ui/Logo'
 import { consultationModes, rupee } from '../mock-data/mock'
 import type { ConsultMode } from '../types'
 import { MemberDiscountLine, PlusTag, PlusUpsell } from '../components/ui/Membership'
-import { CardFormSheet, PatientPickerSheet, UpiFormSheet } from '../components/forms/Sheets'
+import { CardFormSheet, MemberChoice, PatientPickerSheet, UpiFormSheet } from '../components/forms/Sheets'
 import { useNav } from '../navigation/navigation'
 import { useCatalog, getClinic, getDoctor, getLab, getTest } from '../store/catalog'
 import { useBooking, useSelectedDoctor } from '../store/booking'
@@ -63,7 +64,8 @@ import {
   type Period,
 } from '../domain/schedule'
 import { LIVE } from '../services/config'
-import { useEarliestSlots, useMonthAvailability, useSlots } from '../hooks/useCare'
+import { modeOn, useAppConfig, useFeature, useOnlinePayments } from '../store/appConfig'
+import { useConsultPrice, useEarliestSlots, useMonthAvailability, useSlots } from '../hooks/useCare'
 import { careRules, groupSlots } from '../services/live/doctors'
 import { selfMemberId } from '../services/live/me'
 import { errorMessage } from '../services/errors'
@@ -138,6 +140,7 @@ export function ConsultTypeScreen() {
   const d = useSelectedDoctor()
   const mode = useBooking((s) => s.mode)
   const setMode = useBooking((s) => s.setMode)
+  const features = useAppConfig((s) => s.features)
   return (
     <Screen background="bg-canvas" padBottom={false}>
       <ScreenHeader title="Book consultation" border={false} />
@@ -149,7 +152,7 @@ export function ConsultTypeScreen() {
         <P className="mt-1 text-body text-ink-500">You can change this later, before you pay.</P>
 
         <Div className="mt-4 gap-3">
-          {consultationModes.filter((m) => !LIVE || (d.modes ?? []).includes(m.id)).map((m) => {
+          {consultationModes.filter((m) => (!LIVE || (d.modes ?? []).includes(m.id)) && modeOn(m.id, features)).map((m) => {
             const Icon = MODE_ICON[m.id]
             const selected = m.id === mode
             return (
@@ -357,6 +360,7 @@ export function SlotScreen() {
           .map((p) => (
             <SlotGroup key={p} period={p} slots={groups[p]} onSelect={booking.setTime} />
           ))}
+        {LIVE && liveSlots.isPending && <Loader size="md" label="Finding open times…" className="py-10" />}
         {noSlots && (
           <Banner
             tone="caution"
@@ -399,6 +403,7 @@ export function SlotScreen() {
         <Modal
           icon={<Clock className="h-[26px] w-[26px]" strokeWidth={2} />}
           title="Reschedule this appointment?"
+          onClose={() => setConfirmingMove(false)}
           body={`It will move to ${formatLong(booking.date)} at ${booking.time}. There is no extra charge.`}
           actions={
             <>
@@ -561,9 +566,15 @@ export function SummaryScreen() {
   const family = useFamily((s) => s.members)
   const pricing = usePricing()
   const [pickingPatient, setPickingPatient] = React.useState(false)
-  const fee = d.fees[booking.mode]
-  const platform = platformFee()
-  const { discount, total } = pricing.bill(fee, 'consultations', platform)
+  const listFee = d.fees[booking.mode]
+  /* Live: the server prices the booking (a free follow-up, the KDC+ Plus rate, the platform fee),
+     so what is shown here is what will be charged. The local estimate covers loading and demo. */
+  const server = useConsultPrice(d.id, booking.patientId, booking.mode, booking.date, booking.time)
+  const estimate = pricing.bill(listFee, 'consultations', platformFee())
+  const fee = server ? server.fee : listFee
+  const platform = server ? server.platformFee : platformFee()
+  const discount = server ? server.memberDiscount : estimate.discount
+  const total = server ? server.total : estimate.total
   const holderName = useProfile((s) => s.profile.name)
   /* Live: no choice yet means the account holder. */
   const patientId = LIVE ? booking.patientId || String(selfMemberId ?? '') : booking.patientId
@@ -611,15 +622,28 @@ export function SummaryScreen() {
           </Div>
         </Card>
 
-        {!pricing.active && (
-          <PlusUpsell amount={fee} area="consultations" onJoin={() => nav.navigate('membership')} />
+        {server?.isFollowUp && (
+          <Banner
+            tone="success"
+            icon={<Tag className="h-[16px] w-[16px]" strokeWidth={2.2} />}
+            title="Free follow-up"
+            body={`You consulted ${d.name} recently, so this follow-up has no consultation or platform fee.`}
+          />
+        )}
+
+        {!pricing.active && !server?.isFollowUp && (
+          <PlusUpsell amount={listFee} area="consultations" onJoin={() => nav.navigate('membership')} />
         )}
 
         <Card elevation="tile">
           <P className="mb-1.5 text-title-sm text-ink-900">Payment details</P>
-          <KeyValue label="Consultation fee" value={rupee(fee)} />
-          <KeyValue label="Platform fee" value={rupee(platform)} />
-          <MemberDiscountLine amount={fee} area="consultations" />
+          <KeyValue label="Consultation fee" value={server?.isFollowUp ? 'Free follow-up' : rupee(fee)} tone={server?.isFollowUp ? 'success' : 'default'} />
+          <KeyValue label="Platform fee" value={server?.isFollowUp ? rupee(0) : rupee(platform)} />
+          {server ? (
+            discount > 0 && <KeyValue label={server.discountLabel ?? 'KDC+ Plus'} value={`− ${rupee(discount)}`} tone="success" />
+          ) : (
+            <MemberDiscountLine amount={fee} area="consultations" />
+          )}
           <Divider className="my-2.5" />
           <Div className="flex-row items-baseline justify-between">
             <Span className="text-title-sm text-ink-900">Total payable</Span>
@@ -628,7 +652,7 @@ export function SummaryScreen() {
           <P className="mt-1 text-caption text-ink-400">Inclusive of all taxes</P>
         </Card>
 
-        {pricing.active && (
+        {pricing.active && discount > 0 && (
           <Btn
             onPress={() => nav.navigate('membership-manage')}
             className="tap flex-row w-full items-center gap-3 rounded-card bg-white p-4 shadow-tile"
@@ -667,7 +691,7 @@ export function SummaryScreen() {
             <Lock className="h-[11px] w-[11px]" strokeWidth={2.4} /> Secure payment
           </Span>
         </Div>
-        <Button onClick={() => nav.navigate('payment')}>Proceed to Payment</Button>
+        <Button onClick={() => nav.navigate('payment')}>{server?.free ? 'Continue' : 'Proceed to Payment'}</Button>
       </StickyBar>
 
       <PatientPickerSheet
@@ -724,17 +748,33 @@ export function PaymentScreen() {
   const [sheet, setSheet] = React.useState<'upi' | 'card' | null>(null)
 
   const diagnostics = nav.from === 'diagnostics'
+  // Live: cash at collection only while the admin allows cash (config/public `payments.cash`).
+  const cashOn = useFeature('payments.cash')
+  // Live: online payment only while the server offers it (config/public `payments` isn't null).
+  const onlineOn = useOnlinePayments()
+  React.useEffect(() => {
+    if (!onlineOn && cashOn && diagnostics) selectMethod(PAY_AT_COLLECTION.id)
+  }, [onlineOn, cashOn, diagnostics, selectMethod])
+  const atCollection = diagnostics && cashOn && selected === PAY_AT_COLLECTION.id
+  // Live: who the test is for (a family member's id); '' is the account holder.
+  const [labMember, setLabMember] = React.useState('')
+  const labMemberId = family.find((m) => m.id === labMember && !m.primary)?.id
   const area = diagnostics ? ('diagnostics' as const) : ('consultations' as const)
   const test = getTest(draft.testId ?? PREVIEW_BILLED_TEST)
   const lab = getLab(draft.labId)
   /* Discountable amount, then the platform fee which the membership does not
      touch — the same split Appointment summary uses, so the two agree. */
   const base = diagnostics ? diagnosticPrice(test.price, lab.price, draft.method) : d.fees[booking.mode]
-  const platform = diagnostics ? 0 : PLATFORM_FEE
-  const bill = pricing.bill(base, area, platform)
-  const saved = bill.discount
+  // Live: the server's platform fee (config/public rules), as the summary screen shows and the hold charges.
+  const platform = diagnostics ? 0 : platformFee()
+  // Live: the server's price for a consultation (free follow-up, member rate), as on the summary.
+  const server = useConsultPrice(diagnostics ? '' : d.id, booking.patientId, booking.mode, booking.date, booking.time)
+  const estimate = pricing.bill(base, area, platform)
+  const bill = server ? { ...estimate, discount: server.memberDiscount, total: server.total } : estimate
+  const saved = server ? base + platform - server.total : bill.discount
   const listed = base + platform
   const total = bill.total
+  const freeFollowUp = Boolean(server?.isFollowUp && server.free)
   const window = draft.time ? collectionWindow(draft.time) : null
   const collection = draft.method === 'Home Collection' ? 'Home collection' : 'Lab visit'
   const what = diagnostics ? `${test.short} · ${lab.name}` : `${d.name} · ${MODE[booking.mode].verb}`
@@ -764,6 +804,7 @@ export function PaymentScreen() {
         address: address ? formatAddress(address) : '',
         bill,
         testName: test.name,
+        ...(LIVE && labMemberId ? { memberId: labMemberId } : {}),
       }
     } else {
       if (!booking.time) {
@@ -820,9 +861,13 @@ export function PaymentScreen() {
 
         {/* The bill, so the member rate is arithmetic the patient can check. */}
         <Card elevation="tile">
-          <KeyValue label={diagnostics ? 'Test price' : 'Consultation fee'} value={rupee(base)} />
-          {platform > 0 && <KeyValue label="Platform fee" value={rupee(platform)} />}
-          <MemberDiscountLine amount={base} area={area} />
+          <KeyValue label={diagnostics ? 'Test price' : 'Consultation fee'} value={freeFollowUp ? 'Free follow-up' : rupee(server ? server.fee : base)} tone={freeFollowUp ? 'success' : 'default'} />
+          {(server ? server.platformFee : platform) > 0 && <KeyValue label="Platform fee" value={rupee(server ? server.platformFee : platform)} />}
+          {server ? (
+            server.memberDiscount > 0 && <KeyValue label={server.discountLabel ?? 'KDC+ Plus'} value={`− ${rupee(server.memberDiscount)}`} tone="success" />
+          ) : (
+            <MemberDiscountLine amount={base} area={area} />
+          )}
           <Divider className="my-2.5" />
           <Div className="flex-row items-baseline justify-between">
             <Span className="text-title-sm text-ink-900">Total payable</Span>
@@ -830,16 +875,20 @@ export function PaymentScreen() {
           </Div>
         </Card>
 
-        {/* Live: Razorpay Checkout offers UPI, cards, net banking and wallets itself; card details never reach KDC+. */}
-        {LIVE_PAYMENT && (
+        {LIVE && diagnostics && (
+          <MemberChoice members={family} selectedId={labMember} onSelect={setLabMember} label="Test for" title="Who is this test for?" />
+        )}
+
+        {/* Live: Cashfree checkout offers UPI, cards, net banking and wallets itself; card details never reach KDC+. */}
+        {LIVE_PAYMENT && !freeFollowUp && (
           <Div>
             <SectionHeader title="Pay using" className="!px-0 pb-2.5" />
             <Div className="gap-2">
-              {(diagnostics ? [PAY_ONLINE, PAY_AT_COLLECTION] : [PAY_ONLINE]).map((p) => (
+              {(diagnostics && cashOn ? (onlineOn ? [PAY_ONLINE, PAY_AT_COLLECTION] : [PAY_AT_COLLECTION]) : [PAY_ONLINE]).map((p) => (
                 <PaymentMethodRow
                   key={p.id}
                   pm={p}
-                  selected={diagnostics ? p.id === selected || (p.id === PAY_ONLINE.id && selected !== PAY_AT_COLLECTION.id) : true}
+                  selected={diagnostics ? (p.id === PAY_AT_COLLECTION.id ? atCollection : !atCollection) : true}
                   onClick={() => selectMethod(p.id)}
                 />
               ))}
@@ -939,13 +988,13 @@ export function PaymentScreen() {
 
         <Div className="flex-row items-center justify-center gap-2 pt-1 text-caption text-ink-400">
           <ShieldCheck className="h-[13px] w-[13px] text-vital-600" strokeWidth={2.3} />
-          {LIVE_PAYMENT ? 'Secured by Razorpay · KDC+ never sees your card details' : 'PCI-DSS compliant · KDC+ never stores your card details'}
+          {LIVE_PAYMENT ? 'Secured by Cashfree · KDC+ never sees your card details' : 'PCI-DSS compliant · KDC+ never stores your card details'}
         </Div>
       </Div>
 
       <StickyBar>
         <Button onClick={pay} icon={<Lock className="h-[16px] w-[16px]" strokeWidth={2.4} />}>
-          {LIVE_PAYMENT && diagnostics && selected === PAY_AT_COLLECTION.id ? 'Confirm booking' : `Pay ${rupee(total)}`}
+          {freeFollowUp ? 'Confirm free follow-up' : LIVE_PAYMENT && atCollection ? 'Confirm booking' : `Pay ${rupee(total)}`}
         </Button>
       </StickyBar>
 

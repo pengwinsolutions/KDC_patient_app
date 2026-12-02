@@ -10,20 +10,21 @@ import { PrescriptionCard } from '../components/cards/index'
 import { Logo, EcgLine } from '../components/ui/Logo'
 import { useNav } from '../navigation/navigation'
 import { getDoctor, getPrescription, useCatalog } from '../store/catalog'
-import { orderPrescription } from '../flows/prescriptions'
+import { orderPrescription, reorderSummary } from '../flows/prescriptions'
 import { showToast } from '../store/toast'
 import { LIVE } from '../services/config'
-import { usePrescriptionDoc } from '../hooks/useCare'
+import { usePrescriptionDocState } from '../hooks/useCare'
 import { useRxDocs } from '../services/live/prescriptions'
 import { searchPrescriptions } from '../domain/catalogue'
 import { StateBlock } from '../components/ui/Feedback'
+import { Loader } from '../components/ui/Loader'
 
 /* ============================================== 26 — Prescription doc ===== */
 
 export function PrescriptionScreen() {
   const nav = useNav()
   /* Live: fetched if it isn't in the loaded list yet; re-read when it arrives. */
-  const loaded = usePrescriptionDoc(nav.params.rxId)
+  const { doc: loaded, loading } = usePrescriptionDocState(nav.params.rxId)
   const latest = useCatalog((s) => s.prescription)
   const prescription = LIVE ? loaded ?? (nav.params.rxId ? getPrescription(nav.params.rxId) : latest) : getPrescription(nav.params.rxId)
   const catalogDoctor = getDoctor(prescription.doctorId)
@@ -32,8 +33,19 @@ export function PrescriptionScreen() {
   const d = LIVE && signed
     ? { ...catalogDoctor, name: signed.name, qualification: signed.qualification ?? '', specialty: signed.specialty ?? catalogDoctor.specialty, hospital: signed.clinic ?? catalogDoctor.hospital, regNo: signed.regNo ?? '', council: signed.council ?? '' }
     : catalogDoctor
+  const [ordering, setOrdering] = React.useState(false)
   const share = () => showToast('Prescription link copied', 'success', prescription.id)
   const download = () => showToast('Prescription saved to Files', 'success', `${prescription.id}.pdf`)
+  if (LIVE && !prescription.id && loading) {
+    return (
+      <Screen background="bg-canvas">
+        <ScreenHeader title="Prescription" />
+        <Div className="flex-1 justify-center px-5">
+          <Loader size="lg" label="Opening your prescription…" />
+        </Div>
+      </Screen>
+    )
+  }
   if (LIVE && !prescription.id) {
     return (
       <Screen background="bg-canvas">
@@ -231,13 +243,20 @@ export function PrescriptionScreen() {
           )}
           <Button
             className="flex-1"
+            loading={ordering}
             onClick={async () => {
-              await orderPrescription(prescription, d.name)
+              if (ordering) return
+              setOrdering(true)
+              const result = await orderPrescription(prescription, d.name).finally(() => setOrdering(false))
+              const said = reorderSummary(result, prescription.medicines.length)
+              if (LIVE) showToast(said.title, said.tone, said.body)
+              // Nothing could be added: stay here rather than open an empty cart.
+              if (LIVE && !result.added.length) return
               nav.navigate('cart', { tab: 'orders' })
             }}
             icon={<ShoppingCart className="h-[17px] w-[17px]" strokeWidth={2.2} />}
           >
-            Order Medicines
+            Reorder these medicines
           </Button>
         </Div>
       </StickyBar>

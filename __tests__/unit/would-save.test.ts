@@ -28,9 +28,12 @@ describe('medicine delivery windows offered at checkout', () => {
   const { openDeliverySlots } = require('../../src/screens/pharmacy') as typeof import('../../src/screens/pharmacy')
   const at = (h: number, m = 0) => new Date(2026, 10, 23, h, m)
 
-  it('drops today’s windows that close within the hour, and always keeps tomorrow morning', () => {
+  it('drops today’s windows that have started or start within the hour, and always keeps tomorrow morning', () => {
     expect(openDeliverySlots(at(10))).toEqual(['Today, 2–5 PM', 'Today, 5–8 PM', 'Tomorrow, 9–12 PM'])
-    expect(openDeliverySlots(at(16, 50))).toEqual(['Today, 5–8 PM', 'Tomorrow, 9–12 PM'])
+    expect(openDeliverySlots(at(13, 30))).toEqual(['Today, 5–8 PM', 'Tomorrow, 9–12 PM'])
+    // A window that has started, or starts within the hour, isn't offered.
+    expect(openDeliverySlots(at(15, 21))).toEqual(['Today, 5–8 PM', 'Tomorrow, 9–12 PM'])
+    expect(openDeliverySlots(at(16, 10))).toEqual(['Tomorrow, 9–12 PM'])
     expect(openDeliverySlots(at(19, 30))).toEqual(['Tomorrow, 9–12 PM'])
   })
 })

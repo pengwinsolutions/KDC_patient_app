@@ -19,12 +19,12 @@ import { installId } from '../store/storage'
 import { showInAppPush } from '../store/inAppPush'
 import type { NotificationItem } from '../types'
 import { refreshInbox } from './inbox'
+import { APP_VERSION } from '../services/version'
 
 /* eslint-disable @typescript-eslint/no-require-imports -- loaded only when Firebase is configured */
 type Messaging = typeof import('@react-native-firebase/messaging')
 type Remote = { notification?: { title?: string; body?: string }; data?: Record<string, unknown> } | null
 
-const APP_VERSION: string = require('../../package.json').version
 
 /** The messaging module, or null when Firebase isn't configured for this build. */
 function firebase(): { m: Messaging; instance: ReturnType<Messaging['getMessaging']> } | null {
@@ -92,7 +92,8 @@ export async function startPush(open: (screen: string, params: Record<string, un
     const route = pushRoute(remote as Remote)
     showInAppPush({
       type: typeof remote.data?.type === 'string' ? remote.data.type : 'campaign',
-      urgent: remote.data?.event === 'consultation.doctor_ready',
+      // The doctor is in the room (or still waiting): the banner stays until acted on.
+      urgent: remote.data?.event === 'consultation.doctor_ready' || remote.data?.event === 'consultation.doctor_waiting',
       title,
       body: remote.notification?.body,
       open: route ? () => open(route.screen, route.params) : undefined,

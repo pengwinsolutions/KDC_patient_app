@@ -56,6 +56,7 @@ export function CancelAppointmentModal({ appointment, onClose }: { appointment: 
       tone="critical"
       icon={<AlertTriangle className="h-[26px] w-[26px]" strokeWidth={2} />}
       title="Cancel this appointment?"
+      onClose={onClose}
       body={body}
       actions={
         <>

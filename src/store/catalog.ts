@@ -21,6 +21,7 @@ import {
   testDetails,
 } from '../mock-data/mock'
 import { LIVE } from '../services/config'
+import { findPrescribed } from '../domain/catalogue'
 
 interface CatalogState {
   doctors: Doctor[]
@@ -166,8 +167,13 @@ export { labReport }
 export function reorderLines(): { medicineId: string; qty: number }[] {
   if (!LIVE) return seedCart.lines
   const { prescription: rx, medicines: list } = catalog()
-  return rx.medicines
-    .map((p) => list.find((m) => m.name.toLowerCase() === p.name.toLowerCase())?.id)
-    .filter((id): id is string => Boolean(id))
-    .map((medicineId) => ({ medicineId, qty: 1 }))
+  // The catalogue entry the doctor picked (by code) first, then the name matcher.
+  const ids = rx.medicines
+    .map((p) => {
+      const exact = p.medicineCode ? list.find((m) => m.id === p.medicineCode) : undefined
+      return exact?.inStock ? exact : findPrescribed(p, list)
+    })
+    .filter((m) => m?.inStock)
+    .map((m) => m!.id)
+  return [...new Set(ids)].map((medicineId) => ({ medicineId, qty: 1 }))
 }

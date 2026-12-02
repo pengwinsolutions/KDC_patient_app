@@ -11,6 +11,7 @@
 import { ServiceError } from '../errors'
 import { API_CONFIG } from '../config'
 import { useSession } from '../../store/session'
+import { deviceOffline } from '../../store/connectivity'
 import { clearRefreshToken, loadRefreshToken, saveRefreshToken } from '../../store/secure'
 import type { PickedFile } from '../documents'
 
@@ -22,8 +23,12 @@ type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
  * an Android device without the port forwarded.
  */
 export const OFFLINE = __DEV__
-  ? `Can’t reach the KDC+ server at ${API_CONFIG.baseUrl}. Start the backend (npm run start:dev in KDC_backend); on an Android device, also run npm run api:reverse.`
+  ? `Can’t reach the KDC+ server at ${API_CONFIG.baseUrl}. Start the backend (npm run start:dev in KDC_backend); on an Android device over USB or wireless debugging, run npm run api:reverse (forwards the API and video ports).`
   : 'Can’t reach KDC+. Check your connection and try again.'
+/** The phone itself has no internet: say so plainly (not the server address, even in development). */
+export const NO_INTERNET = 'You’re offline. Check your Wi‑Fi or mobile data and try again.'
+/** The message for a request that never reached the server. */
+const unreachable = () => new ServiceError('unavailable', deviceOffline() ? NO_INTERNET : OFFLINE)
 /** The server answered but failed (5xx): the connection is fine, so don't send people to check it. */
 const SERVER_DOWN = 'KDC+ is having trouble right now. Please try again in a few minutes.'
 const SESSION_ENDED = 'Your session has ended. Please sign in again.'
@@ -62,7 +67,7 @@ async function http<T>(method: Method, path: string, body: unknown, token: strin
     const r = await fetch(`${API_CONFIG.baseUrl}/${path.replace(/^\/+/, '')}`, { method, headers, body: body !== undefined ? JSON.stringify(body) : undefined, signal: ctrl.signal })
     return { status: r.status, json: (await r.json().catch(() => null)) as Envelope<T> | null }
   } catch {
-    throw new ServiceError('unavailable', OFFLINE)
+    throw unreachable()
   } finally {
     clearTimeout(timer)
   }
@@ -124,7 +129,8 @@ function failure(status: number, json: Envelope<unknown> | null): ServiceError {
   // 503 carries the server's own words for maintenance; other failures get a plain apology.
   if (status >= 500 || !json) return new ServiceError('unavailable', (status === 503 && json?.message) || SERVER_DOWN)
   const [field, messages] = Object.entries(json.errors ?? {})[0] ?? []
-  const message = status === 429 ? 'Too many attempts. Please wait a moment and try again.' : (messages?.[0] ?? json.message ?? SERVER_DOWN)
+  // 429 keeps the server's words ("Please wait 18 seconds before requesting another code.").
+  const message = messages?.[0] ?? json.message ?? (status === 429 ? 'Too many attempts. Please wait a moment and try again.' : SERVER_DOWN)
   return new ServiceError(CODES[status] ?? 'invalid', message, field)
 }
 
@@ -166,10 +172,85 @@ export const api = {
   get: <T = unknown>(path: string) => request<T>('GET', path),
   /** Public catalogue reads: no session needed. */
   pub: <T = unknown>(path: string) => request<T>('GET', path, undefined, { auth: false }),
-  post: <T = unknown>(path: string, body: unknown = {}) => request<T>('POST', path, body),
+  /** `idempotencyKey`: sent as the Idempotency-Key header, so a retry of the same create returns the first result. */
+  post: <T = unknown>(path: string, body: unknown = {}, idempotencyKey?: string) =>
+    request<T>('POST', path, body, idempotencyKey ? { headers: { 'Idempotency-Key': idempotencyKey } } : {}),
   put: <T = unknown>(path: string, body: unknown = {}) => request<T>('PUT', path, body),
   patch: <T = unknown>(path: string, body: unknown = {}) => request<T>('PATCH', path, body),
   del: <T = unknown>(path: string) => request<T>('DELETE', path),
+}
+
+/** A file the server sent (report PDF, invoice, document), held in memory as a data URI. */
+export interface DownloadedFile {
+  name: string
+  mime: string
+  sizeBytes: number
+  dataUri: string
+}
+
+/** `filename*=UTF-8''…` or `filename="…"` from a Content-Disposition header. */
+export function dispositionName(header: string | null): string | null {
+  if (!header) return null
+  const star = header.match(/filename\*=UTF-8''([^;]+)/i)?.[1]
+  if (star) {
+    try {
+      return decodeURIComponent(star.trim())
+    } catch {
+      // fall through to the plain name
+    }
+  }
+  return header.match(/filename="?([^";]+)"?/i)?.[1]?.trim() ?? null
+}
+
+const blobToDataUri = (blob: Blob) =>
+  new Promise<string>((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result))
+    reader.onerror = () => reject(new ServiceError('unavailable', SERVER_DOWN))
+    reader.readAsDataURL(blob)
+  })
+
+/**
+ * Downloads a file route (not wrapped in the JSON envelope) with the session's bearer token,
+ * refreshing it once on a 401 like `request`. Failures carry the server's message.
+ */
+export async function download(path: string, fallbackName = 'file'): Promise<DownloadedFile> {
+  const get = async (token: string) => {
+    const ctrl = new AbortController()
+    const timer = setTimeout(() => ctrl.abort(), 60_000)
+    try {
+      const r = await fetch(`${API_CONFIG.baseUrl}/${path.replace(/^\/+/, '')}`, { headers: { Authorization: `Bearer ${token}`, Accept: '*/*' }, signal: ctrl.signal })
+      if (r.status < 200 || r.status >= 300) return { status: r.status, json: (await r.json().catch(() => null)) as Envelope<unknown> | null }
+      const blob = await r.blob()
+      const mime = (r.headers.get('content-type') ?? blob.type ?? 'application/octet-stream').split(';')[0].trim()
+      return { status: r.status, file: { name: dispositionName(r.headers.get('content-disposition')) ?? fallbackName, mime, sizeBytes: blob.size, dataUri: await blobToDataUri(blob) } }
+    } catch (e) {
+      if (e instanceof ServiceError) throw e
+      throw unreachable()
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+  let token = useSession.getState().token ?? (await refreshSession())
+  if (!token) {
+    sessionEnded()
+    throw new ServiceError('session_ended', SESSION_ENDED)
+  }
+  let res = await get(token)
+  if (res.status === 401) {
+    token = await refreshSession()
+    if (!token) {
+      sessionEnded()
+      throw new ServiceError('session_ended', SESSION_ENDED)
+    }
+    res = await get(token)
+    if (res.status === 401) {
+      sessionEnded()
+      throw new ServiceError('session_ended', SESSION_ENDED)
+    }
+  }
+  if ('file' in res && res.file) return res.file
+  throw failure(res.status, 'json' in res ? (res.json ?? null) : null)
 }
 
 const MIME: Record<string, string> = { pdf: 'application/pdf', jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', heic: 'image/heic', webp: 'image/webp' }
@@ -203,8 +284,8 @@ export async function upload(purpose: string, file: PickedFile, onProgress?: (pc
         }
         resolve({ status: xhr.status, json })
       }
-      xhr.onerror = () => reject(new ServiceError('unavailable', OFFLINE))
-      xhr.ontimeout = () => reject(new ServiceError('unavailable', OFFLINE))
+      xhr.onerror = () => reject(unreachable())
+      xhr.ontimeout = () => reject(unreachable())
       const form = new FormData()
       form.append('purpose', purpose)
       const ext = file.name.split('.').pop()?.toLowerCase() ?? ''

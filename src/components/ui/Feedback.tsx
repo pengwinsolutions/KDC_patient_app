@@ -2,9 +2,10 @@ import { Btn, Div, P, Span } from '../primitives/index'
 import React from 'react'
 import { KeyboardAvoidingView, Modal as NativeModal } from 'react-native'
 import { FrameBox } from './DeviceFrame'
-import { Check, X, Info, AlertTriangle, Loader2 } from '../primitives/icons'
+import { Check, X, Info, AlertTriangle } from '../primitives/icons'
 import { DEVICE } from './Screen'
-import { EcgLine } from './Logo'
+import { Loader } from './Loader'
+import { useHardwareBack } from '../../hooks/useHardwareBack'
 
 /* ---------------------------------------------------------------- Skeleton */
 
@@ -91,29 +92,12 @@ export function StateBlock({
 /* ---------------------------------------------------------------- Loading */
 
 export function LoadingState({ label = 'Loading' }: { label?: string }) {
-  return (
-    <Div className=" flex-col items-center">
-      <Div className="relative flex-col h-[76px] w-[76px] items-center justify-center">
-        <Span className="absolute inset-0 animate-pulseRing rounded-full bg-brand-600/18" />
-        <Span className="absolute inset-0 animate-pulseRing rounded-full bg-brand-600/18 [animation-delay:.7s]" />
-        <Span className="relative flex-col h-[52px] w-[52px] items-center justify-center rounded-full bg-white shadow-card">
-          <Loader2 className="h-[22px] w-[22px] animate-spinSlow text-brand-600" strokeWidth={2.6} />
-        </Span>
-      </Div>
-      <P className="mt-5 text-body font-medium text-ink-500">{label}</P>
-    </Div>
-  )
+  return <Loader size="lg" label={label} />
 }
 
-/** Brand-owned loading moment used on payment / connection screens. */
+/** Payment / connection screens: the full-page loader with a heading and an explanation. */
 export function EcgLoader({ label, sub }: { label: string; sub?: string }) {
-  return (
-    <Div className=" flex-col items-center text-center">
-      <EcgLine animate width={240} height={34} stroke="#0068C8" />
-      <P className="mt-6 text-title-sm text-ink-900">{label}</P>
-      {sub && <P className="mt-1.5 max-w-[270px] text-body text-ink-500">{sub}</P>}
-    </Div>
-  )
+  return <Loader size="lg" label={label} sub={sub} />
 }
 
 /* ------------------------------------------------------------------- Toast */
@@ -168,6 +152,8 @@ export function BottomSheet({
   footer?: React.ReactNode
   scrim?: boolean
 }) {
+  // Drawn over the screen (not in a native modal): Android back closes the sheet, not the screen.
+  useHardwareBack(onClose)
   return (
     <Div className="absolute inset-0 z-50  flex-col justify-end">
       {scrim && <Btn onPress={onClose} className="absolute inset-0 bg-ink-900/40 " />}
@@ -229,13 +215,17 @@ export function Modal({
   title,
   body,
   actions,
+  onClose,
 }: {
   icon?: React.ReactNode
   tone?: 'brand' | 'critical' | 'caution'
   title: string
   body?: string
   actions: React.ReactNode
+  /** The dismissing choice (Keep…, Cancel): Android back runs it instead of leaving the screen. */
+  onClose: () => void
 }) {
+  useHardwareBack(onClose)
   const tones = {
     brand: 'bg-brand-50 text-brand-600',
     critical: 'bg-critical-50 text-critical-600',
@@ -283,8 +273,9 @@ export function Timeline({ steps }: { steps: TimelineStep[] }) {
                 style={{ bottom: 2 }}
               />
             )}
-            {/* Node */}
-            <Span className="relative z-10 shrink-0 pt-[1px]">
+            {/* Node: after the rail, so it draws over it without a zIndex (an Android zIndex here
+                drew the ticks above the pinned header while scrolling). */}
+            <Span className="relative shrink-0 pt-[1px]">
               {done ? (
                 <Span className="flex-col h-[24px] w-[24px] items-center justify-center rounded-full bg-vital-600">
                   <Check className="h-[13px] w-[13px] text-white" strokeWidth={3.4} />

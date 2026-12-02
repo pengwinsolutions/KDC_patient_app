@@ -4,6 +4,7 @@ import type { UploadedDocument } from '../types'
 import { services } from '../services'
 import type { PickedFile } from '../services/documents'
 import { LIVE } from '../services/config'
+import { ServiceError } from '../services/errors'
 import { useCart } from './cart'
 import { persistStorage } from './storage'
 
@@ -47,8 +48,10 @@ export const useUploads = create<UploadsState>()(
           }
           await services.documents.upload(file, onProgress)
           patch({ progress: 100, status: 'done' })
-        } catch {
-          patch({ status: 'failed' })
+        } catch (e) {
+          // The server's reason (wrong type, too large) when it gave one; else a generic retry hint.
+          const message = e instanceof ServiceError && e.message ? e.message : ''
+          patch({ status: 'failed', ...(message ? { error: message } : {}) })
         }
       },
       remove: (id) => {

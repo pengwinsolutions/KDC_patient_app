@@ -58,7 +58,8 @@ export const useAppointments = create<AppointmentsState>()(
         complete: async (id) => {
           // Live: the doctor completes a consultation; the app only reloads it.
           const done = LIVE ? await live().getAppointment(id) : await services.appointments.complete(find(id))
-          set((s) => ({ items: replace(s.items, done) }))
+          // Live: one opened from a notification may not be in the list yet.
+          set((s) => ({ items: s.items.some((a) => a.id === done.id) ? replace(s.items, done) : [done, ...s.items] }))
         },
         saveFeedback: (id, feedback) => {
           const apply = () => {

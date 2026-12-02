@@ -56,6 +56,8 @@ export interface Address {
   area: string
   phone: string
   isDefault: boolean
+  /** Live: the address's city (labs in it are offered first). */
+  city?: string
 }
 
 /* ----------------------------------------------------------------- Doctors */
@@ -70,6 +72,8 @@ export interface Doctor extends DoctorDetail {
   name: string
   qualification: string
   specialty: string
+  /** Further specializations beyond the main one (live), e.g. ['Diabetology']. */
+  moreSpecialties?: string[]
   experience: number
   rating: number
   reviews: number
@@ -162,6 +166,10 @@ export interface Appointment {
   canReschedule?: boolean
   canGiveFeedback?: boolean
   prescriptionCode?: string
+  /** Live: the call has ended and the doctor is still writing the notes / prescription. */
+  prescriptionPending?: boolean
+  /** Live: the doctor started the consultation and the call is still running (the patient can rejoin). */
+  callLive?: boolean
 }
 
 /* ------------------------------------------------------------ Prescription */
@@ -175,6 +183,10 @@ export interface PrescribedMedicine {
   note: string
   /** Live: the pharmacy catalogue entry the doctor picked, if any. */
   medicineId?: number
+  /** Live: that catalogue entry's code (the app's medicine id), when the doctor picked one. */
+  medicineCode?: string
+  /** Live: the strength the doctor wrote ("40 mg"), when given apart from the name. */
+  strength?: string
 }
 
 export interface PrescriptionDoc {
@@ -189,6 +201,8 @@ export interface PrescriptionDoc {
   advice: string[]
   investigations: string[]
   followUp: string
+  /** Live: still valid for ordering medicines (issued, not past its valid-until date). */
+  active?: boolean
 }
 
 export interface PrescriptionSummary {
@@ -239,7 +253,17 @@ export interface CartLine {
 }
 
 export type CartPrescription =
-  | { source: 'kdc'; label: string; /** Live: the KDC+ prescription's code. */ code?: string }
+  | {
+      source: 'kdc'
+      label: string
+      /** Live: the KDC+ prescription's code. */
+      code?: string
+      /** What the prescription lists (its coverage of the cart is judged against these). */
+      items?: { name: string; generic: string; strength?: string; medicineCode?: string }[]
+      /** Prescribed medicines the catalogue doesn't have, and ones it has but out of stock (reorder). */
+      notFound?: string[]
+      unavailable?: string[]
+    }
   | { source: 'upload'; label: string; uploadId: string }
 
 export interface PharmacyOrder {
@@ -257,13 +281,21 @@ export interface PharmacyOrder {
   trackedTotal?: number
   address: string
   partner: string
-  rider: { name: string; mobile: string }
+  /**
+   * Live: a KDC+ fleet agent's number is never shown (mobile null): their agent code instead.
+   * The pharmacy's own rider has a mobile to call.
+   */
+  rider: { name: string; mobile: string | null; agentCode?: string | null }
   /** Live: the server's status label ("Packed at pharmacy"), and whether it was cancelled or returned. */
   statusLabel?: string
   cancelled?: boolean
   rxRequired?: boolean
+  /** Live: the prescription has been checked (a KDC+ prescription, or a pharmacist verified the upload). */
+  rxVerified?: boolean
   /** Live: what's still owed (an online order whose payment hasn't completed). */
   paymentRequired?: boolean
+  /** Live: while payment is owed, when the server releases the held stock (ISO). */
+  holdExpiresAt?: string | null
   fixedStage?: number
   stageTimes?: string[]
   payment: string
@@ -279,6 +311,14 @@ export interface PharmacyOrder {
   cancelReason?: string
   /** Live: refunded on a cancel or return (0 for cash on delivery). */
   refundAmount?: number
+  /** Live: when it was cancelled ("30 Nov 2026, 5:30 PM"). */
+  cancelledAt?: string
+  /** Live: the bill as the server charged it. */
+  bill?: { subtotal: number; memberSaving: number; deliveryFee: number; total: number }
+  /** Live: the partner pharmacy's area, once one has the order. */
+  partnerLocality?: string
+  /** Live: a partner pharmacy has the order (orders are routed to one after they're placed). */
+  partnerAssigned?: boolean
 }
 
 /** One trip out with a medicine order; `reason` is the server's words for a failed one. */
@@ -333,6 +373,10 @@ export interface Lab {
   /** Live: this lab's price for each test code loaded so far (GET /public/labs?tests=). */
   testPrices?: Record<string, number>
   reportHours?: number
+  /** Live: whether it collects at home at a pincode (its service areas), per pincode looked up. */
+  homeAt?: Record<string, boolean>
+  /** Live: whether it is in a city (lower-case), per city looked up. */
+  inCity?: Record<string, boolean>
 }
 
 export type CollectionMethod = 'Home Collection' | 'Lab Visit'
@@ -357,11 +401,15 @@ export interface DiagnosticOrder {
   canCancel?: boolean
   /** Live: the code the patient reads out to the technician at the door. */
   collectionCode?: string
+  /** Live: locked after too many wrong codes at the door; operations issues a new one. */
+  codeLocked?: boolean
   /** Live: the lab report codes for this booking, once issued. */
   reportCodes?: string[]
   /** Live: paid online, or in cash to the technician / at the lab. */
   paymentType?: 'online' | 'cash'
   paymentRequired?: boolean
+  /** Live: while payment is owed, when the server releases the held slot (ISO). */
+  holdExpiresAt?: string | null
   amount: number
   /** Price before the member rate, present once an order is actually billed. */
   listed?: number
@@ -408,13 +456,15 @@ export interface UploadedDocument {
   status: 'uploading' | 'done' | 'failed'
   /** Live: the uploaded file's id on the server (sent with the order as a prescription). */
   fileId?: number
+  /** Why the upload failed, in the server's words when it said (file type, size). */
+  error?: string
 }
 
 /* ---------------------------------------------------------------- Payments */
 
 export interface PaymentMethod {
   id: string
-  /** `online`: live builds, Razorpay Checkout (the patient picks UPI, card, net banking or a wallet there). */
+  /** `online`: live builds, Cashfree checkout (the patient picks UPI, card, net banking or a wallet there). */
   kind: 'upi' | 'card' | 'netbanking' | 'wallet' | 'cod' | 'online'
   /** Live: the server's default saved method. */
   isDefault?: boolean

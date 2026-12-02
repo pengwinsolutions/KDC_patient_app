@@ -22,12 +22,13 @@ describe('mobile', () => {
   })
 
   it('rejects too few or too many digits', () => {
-    expect(errorOf(loginSchema.safeParse({ mobile: '98490' }))).toBe('Enter a 10-digit mobile number')
-    expect(loginSchema.safeParse({ mobile: '984904218712' }).success).toBe(false)
+    expect(errorOf(loginSchema.safeParse({ mobile: '' }))).toBe('Enter your 10-digit mobile number')
+    expect(errorOf(loginSchema.safeParse({ mobile: '98490' }))).toBe('Enter all 10 digits — 5 entered')
+    expect(errorOf(loginSchema.safeParse({ mobile: '984904218712' }))).toBe('Enter only 10 digits')
   })
 
   it('needs an Indian mobile starting 6–9, as the server does', () => {
-    expect(errorOf(loginSchema.safeParse({ mobile: '5849042187' }))).toBe('Enter a 10-digit mobile number')
+    expect(errorOf(loginSchema.safeParse({ mobile: '5849042187' }))).toBe('Indian mobile numbers start with 6, 7, 8 or 9')
     expect(loginSchema.safeParse({ mobile: '+91 61234 56789' }).success).toBe(true)
   })
 

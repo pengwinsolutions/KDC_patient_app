@@ -18,7 +18,7 @@ export interface PrescriptionView {
   patient: { memberId: number | null; name: string | null; age: number | null; gender: string | null }
   vitals: Record<string, string | number | null> | null
   diagnosis: string[]
-  items: { medicineId: number | null; name: string; strength: string | null; generic: string; dosage: string; frequency: string; duration: string; food: string | null; instructions: string | null }[]
+  items: { medicineId: number | null; medicineCode?: string | null; name: string; strength: string | null; generic: string; dosage: string; frequency: string; duration: string; food: string | null; instructions: string | null }[]
   advice: string[]
   investigations: string[]
   followUp: { required: boolean; date: string | null; mode: string | null; note: string | null }
@@ -65,10 +65,13 @@ export function toDoc(p: PrescriptionView): PrescriptionDoc {
       duration: i.duration,
       note: [i.food, i.instructions].filter(Boolean).join(' · '),
       medicineId: i.medicineId ?? undefined,
+      ...(i.medicineCode ? { medicineCode: i.medicineCode } : {}),
+      ...(i.strength ? { strength: i.strength } : {}),
     })),
     advice: p.advice ?? [],
     investigations: p.investigations ?? [],
     followUp: followUpLine(p.followUp),
+    active: p.active,
   }
 }
 

@@ -1,5 +1,7 @@
 import { Btn, Div, Img, P, Span, TextField } from '../components/primitives/index'
 import React from 'react'
+import { mobileInput, mobileProblem } from '../utils/mobileInput'
+import { BackHandler, StatusBar } from 'react-native'
 import { Controller, useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import {
@@ -13,8 +15,13 @@ import {
   Camera,
   Check,
   UserPlus,
+  BadgeCheck,
+  ChevronLeft,
+  HeartPulse,
+  UserRound,
 } from '../components/primitives/icons'
 import { Screen, DEVICE, solidBarInset } from '../components/ui/Screen'
+import { ScreenHeader } from '../components/ui/Nav'
 import { Logo, EcgLine } from '../components/ui/Logo'
 import { Button, IconButton, StickyBar } from '../components/ui/Button'
 import { Field, OtpInput, Checkbox } from '../components/ui/Inputs'
@@ -25,8 +32,10 @@ import { devLaunch, useNav } from '../navigation/navigation'
 import { services } from '../services'
 import { InvalidOtpError } from '../services/auth'
 import { LIVE } from '../services/config'
+import { useAppConfig } from '../store/appConfig'
 import { errorMessage, ServiceError } from '../services/errors'
-import { OFFLINE, restoreSession } from '../services/live/http'
+import { NO_INTERNET, OFFLINE, restoreSession } from '../services/live/http'
+import { deviceOffline, onReconnect } from '../store/connectivity'
 import { loadMe, saveProfile } from '../services/live/me'
 import { syncAll } from '../services/live/sync'
 import {
@@ -34,13 +43,12 @@ import {
   loginSchema,
   maskMobile,
   normalizeMobile,
-  otpSchema,
+  otpSchemaFor,
   profileSchema,
   type LoginForm,
   type OtpForm,
   type ProfileForm,
 } from '../validation/schemas'
-import { LANGUAGES, useSettings } from '../store/settings'
 import { useSession } from '../store/session'
 import { ageFromDob, useProfile } from '../store/profile'
 import { useCountdown } from '../hooks/useCountdown'
@@ -93,6 +101,8 @@ export function SplashScreen() {
     const timer = setTimeout(advance, SPLASH_MS)
     return () => clearTimeout(timer)
   }, [advance, restore])
+  // Live: stuck for want of a connection, the splash tries again by itself once the phone is back online.
+  React.useEffect(() => (LIVE && offline ? onReconnect(() => void restore()) : undefined), [offline, restore])
   return (
     <Screen background="bg-white" padTop={false} padBottom={false}>
       <Btn
@@ -125,7 +135,7 @@ export function SplashScreen() {
 
         {offline && (
           <Div className="mt-8 flex-col items-center gap-3 px-8">
-            <P className="text-center text-body-sm text-ink-500">{OFFLINE}</P>
+            <P className="text-center text-body-sm text-ink-500">{deviceOffline() ? NO_INTERNET : OFFLINE}</P>
             <Button variant="secondary" onClick={() => void restore()}>Try again</Button>
           </Div>
         )}
@@ -166,7 +176,8 @@ function OnboardingLayout({
   const nav = useNav()
   const finish = () => {
     useSession.getState().markOnboarded()
-    nav.navigate('login')
+    // Login starts fresh: back from it leaves the app instead of replaying the intro.
+    nav.resetTo('login')
   }
   return (
     <Screen background="bg-white" padTop={false} padBottom={false}>
@@ -237,7 +248,9 @@ export function Onboarding1() {
           ))}
         </Div>
         <P className="text-body-sm leading-[18px] text-ink-600">
-          <Span className="font-bold text-ink-900">540+ verified specialists</Span> across 24 departments
+          {/* Live: no counts before sign-in (the directory isn't loaded); the demo quotes the blueprint's. */}
+          <Span className="font-bold text-ink-900">{LIVE ? 'Verified specialists' : '540+ verified specialists'}</Span>{' '}
+          {LIVE ? 'across many departments' : 'across 24 departments'}
         </P>
       </Div>
     </OnboardingLayout>
@@ -281,20 +294,29 @@ export function Onboarding2() {
 
 export function LoginScreen() {
   const nav = useNav()
-  const language = useSettings((s) => s.language)
-  const setLanguage = useSettings((s) => s.setLanguage)
   const { control, handleSubmit, watch, formState } = useForm<LoginForm>({
     resolver: zodResolver(loginSchema),
     defaultValues: { mobile: LIVE ? '' : '98490 42187' },
+    // The error shows once the field is left (or on Continue), then clears live as it is fixed.
+    mode: 'onTouched',
   })
-  const valid = normalizeMobile(watch('mobile')).length === 10
+  const valid = !mobileProblem(watch('mobile') ?? '')
+  const otpLength = useAppConfig((s) => (LIVE ? s.otpLength : 6))
+  /* One number-and-code flow for both: a new number becomes an account once verified. The
+     choice sets the wording, so someone new knows they are in the right place. */
+  const [mode, setMode] = React.useState<'signin' | 'register'>('signin')
+  const registering = mode === 'register'
   const submit = handleSubmit(async ({ mobile }) => {
     const normalized = normalizeMobile(mobile)
     try {
       await services.auth.requestOtp(normalized)
     } catch (e) {
-      showToast(errorMessage(e, 'We could not send the code. Please try again.'), 'critical')
-      return
+      // Back from the code screen to the same number: the code already sent still works.
+      const sameNumber = useSession.getState().pendingMobile === normalized
+      if (!(sameNumber && e instanceof ServiceError && e.code === 'rate_limited')) {
+        showToast(errorMessage(e, 'We could not send the code. Please try again.'), 'critical')
+        return
+      }
     }
     useSession.getState().setPendingMobile(normalized)
     nav.navigate('otp')
@@ -319,20 +341,34 @@ export function LoginScreen() {
           </Btn>
         </Div>
 
-        <StepBar step={1} total={3} className="mt-7" />
+        {/* Sign in or create an account */}
+        <Div className="mt-6 flex-row rounded-[14px] bg-ink-50 p-1">
+          {(['signin', 'register'] as const).map((m) => (
+            <Btn
+              key={m}
+              onPress={() => setMode(m)}
+              accessibilityLabel={m === 'signin' ? 'Sign in' : 'Create account'}
+              className={`tap flex-1 items-center rounded-[11px] py-2.5 ${mode === m ? 'bg-white shadow-tile' : ''}`}
+            >
+              <Span className={`text-body-sm font-bold ${mode === m ? 'text-ink-900' : 'text-ink-500'}`}>{m === 'signin' ? 'Sign in' : 'Create account'}</Span>
+            </Btn>
+          ))}
+        </Div>
 
-        <P className="mt-5 font-display text-[30px] font-extrabold leading-[35px] tracking-[-0.7px] text-ink-900">
-          Welcome to KDC+
+        <P className="mt-6 font-display text-[30px] font-extrabold leading-[35px] tracking-[-0.7px] text-ink-900">
+          {registering ? 'Create your account' : 'Welcome back'}
         </P>
         <P className="mt-2.5 text-body-lg leading-[23px] text-ink-500">
-          Sign in with your mobile number. We’ll text you a 6-digit code to verify it’s you.
+          {registering
+            ? `Enter your mobile number. We’ll text you a ${otpLength}-digit code, then you set up your profile in 3 quick steps.`
+            : `Sign in with your mobile number. We’ll text you a ${otpLength}-digit code to verify it’s you.`}
         </P>
 
         {/* Entry */}
         <Div className="mt-8">
           <P className="block text-body-sm font-semibold text-ink-600">Mobile number</P>
           <Field error={formState.errors.mobile?.message}>
-          <Div className="mt-2 flex-row h-[58px] items-center rounded-ctl bg-white px-4 ring-[1.5px] ring-inset  ring-brand-600">
+          <Div className={`mt-2 flex-row h-[58px] items-center rounded-ctl bg-white px-4 ring-[1.5px] ring-inset ${formState.errors.mobile ? 'ring-critical-500' : 'ring-brand-600'}`}>
             <Btn
               onPress={() => showToast('KDC+ is available in India only', 'info')}
               className="tap mr-3 flex-row shrink-0 items-center gap-1.5 border-r border-ink-200 pr-3"
@@ -346,62 +382,51 @@ export function LoginScreen() {
               render={({ field }) => (
                 <TextField
                   inputMode="numeric"
+                  keyboardType="number-pad"
                   value={field.value}
-                  onChangeText={field.onChange}
+                  // Digits only, 10 at most (an Indian mobile number without +91).
+                  onChangeText={(t: string) => field.onChange(mobileInput(t))}
+                  // Hard stop: the keypad can't take an 11th digit.
+                  maxLength={10}
                   onBlur={field.onBlur}
-                  placeholder="00000 00000"
-                  maxLength={11}
+                  placeholder="10-digit mobile number"
                   className="h-full min-w-0 flex-1 bg-transparent font-display text-[19px] font-bold tracking-[0.5px] text-ink-900  placeholder:font-sans placeholder:text-[17px] placeholder:font-normal placeholder:tracking-normal placeholder:text-ink-300"
                 />
               )}
             />
-            {valid && (
+            {valid ? (
               <Span className="flex-col h-[24px] w-[24px] shrink-0 items-center justify-center rounded-full bg-vital-600">
                 <Check className="h-[13px] w-[13px] text-white" strokeWidth={3.4} />
               </Span>
-            )}
+            ) : watch('mobile') ? (
+              // How far along: "7/10" while typing.
+              <Span className="shrink-0 text-caption font-semibold tabular-nums text-ink-400">{normalizeMobile(watch('mobile')).length}/10</Span>
+            ) : null}
           </Div>
           </Field>
 
           <Button className="mt-4" loading={formState.isSubmitting} onClick={submit}>
-            Continue
+            {registering ? 'Create account' : 'Continue'}
           </Button>
         </Div>
 
-        {/* Answers the question a screen with no sign-up link always raises */}
-        <Div className="mt-6 flex-row items-start gap-3 rounded-tile bg-ink-50 p-3.5">
-          <UserPlus className="mt-[1px] h-[16px] w-[16px] shrink-0 text-ink-500" strokeWidth={2.1} />
-          <P className="text-body-sm leading-[19px] text-ink-600">
-            <Span className="font-semibold text-ink-900">New to KDC+?</Span> Your account is created automatically once
-            your number is verified — there is nothing else to fill in.
-          </P>
-        </Div>
-
-        {/* Language belongs at sign-in in this market, not buried in settings */}
-        <Div className="mt-6">
-          <P className="mb-2 text-body-sm font-semibold text-ink-600">App language</P>
-          <Div className="flex-row gap-2">
-            {LANGUAGES.map((l) => {
-              const on = l.label === language
-              return (
-                <Btn
-                  key={l.label}
-                  onPress={() => setLanguage(l.label)}
-                  className={`tap flex-1 rounded-ctl py-2.5  ${
-                    on ? 'bg-brand-600 shadow-cta' : 'bg-white ring-1 ring-inset  ring-ink-200'
-                  }`}
-                >
-                  <Span className={`block text-[15px] font-bold leading-none ${on ? 'text-white' : 'text-ink-800'}`}>
-                    {l.native}
-                  </Span>
-                  <Span className={`mt-1 block text-[10.5px] leading-none ${on ? 'text-white/70' : 'text-ink-400'}`}>
-                    {l.label}
-                  </Span>
-                </Btn>
-              )
-            })}
+        {registering ? (
+          <Div className="mt-6 flex-row items-start gap-3 rounded-tile bg-brand-50 p-3.5">
+            <UserPlus className="mt-[1px] h-[16px] w-[16px] shrink-0 text-brand-600" strokeWidth={2.1} />
+            <P className="flex-1 text-body-sm leading-[19px] text-ink-600">
+              Already on KDC+ with this number? You’ll simply be signed in.{' '}
+              <Span onPress={() => setMode('signin')} className="font-bold text-brand-600">Sign in instead</Span>
+            </P>
           </Div>
-        </Div>
+        ) : (
+          <Btn onPress={() => setMode('register')} className="tap mt-6 flex-row items-center gap-3 rounded-tile bg-ink-50 p-3.5" accessibilityLabel="New to KDC+? Create an account">
+            <UserPlus className="h-[16px] w-[16px] shrink-0 text-ink-500" strokeWidth={2.1} />
+            <P className="flex-1 text-body-sm leading-[19px] text-ink-600">
+              <Span className="font-semibold text-ink-900">New to KDC+?</Span> Create an account
+            </P>
+            <ChevronRight className="h-[16px] w-[16px] shrink-0 text-ink-400" strokeWidth={2.4} />
+          </Btn>
+        )}
 
         {/* What the number is actually used for */}
         <Div className="mt-auto pb-4 pt-8" style={{ paddingBottom: 16 + solidBarInset() }}>
@@ -428,31 +453,47 @@ export function LoginScreen() {
 
 const OTP_RESEND_SECONDS = 24
 
+/** "01:05" for 65 seconds (the server's resend wait can be up to 5 minutes). */
+export const clock = (seconds: number) =>
+  `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`
+
 export function OtpScreen() {
   const nav = useNav()
   const pendingMobile = useSession((s) => s.pendingMobile)
-  const { remaining, restart } = useCountdown(OTP_RESEND_SECONDS)
+  // Live: the code's length and resend wait come from the server (config/public `auth`).
+  const otpLength = useAppConfig((s) => (LIVE ? s.otpLength : 6))
+  const resendSeconds = useAppConfig((s) => (LIVE ? s.otpResendSeconds : OTP_RESEND_SECONDS))
+  const schema = React.useMemo(() => otpSchemaFor(otpLength), [otpLength])
+  const { remaining, restart } = useCountdown(resendSeconds)
   const [rejected, setRejected] = React.useState<string | null>(null)
   const { control, handleSubmit, setValue, formState, clearErrors } = useForm<OtpForm>({
-    resolver: zodResolver(otpSchema),
+    resolver: zodResolver(schema),
     defaultValues: { code: LIVE ? '' : '4821' },
   })
   const error = rejected ?? formState.errors.code?.message
 
+  /* Live: the code is spent once verified. If loading the account then fails, Verify retries
+     loading instead of sending the used code again (which the server would reject as expired). */
+  const verified = React.useRef(false)
   const verify = handleSubmit(async ({ code }) => {
     setRejected(null)
     try {
+      if (LIVE && verified.current && useSession.getState().token) {
+        await enterApp(nav)
+        return
+      }
       const { token, mobile } = await services.auth.verifyOtp(pendingMobile ?? (LIVE ? '' : '9849042187'), code)
       const session = useSession.getState()
       session.signIn(token, mobile)
       if (LIVE) {
+        verified.current = true
         await enterApp(nav)
         return
       }
       const { profile, setProfile } = useProfile.getState()
       setProfile({ ...profile, mobile: formatMobile(mobile), mobileMasked: maskMobile(mobile) })
       if (session.profileComplete) nav.resetTo('home', 'home')
-      else nav.navigate('profile-setup', { replace: true })
+      else nav.resetTo('profile-setup')
     } catch (e) {
       setRejected(
         e instanceof InvalidOtpError || e instanceof ServiceError ? e.message : 'We could not verify the code. Please try again.',
@@ -478,7 +519,9 @@ export function OtpScreen() {
       <Div className=" flex-1 flex-col px-6">
         <Btn
           onPress={nav.back}
-          className="tap -ml-1 mt-2 flex-col h-[38px] w-[38px] items-center justify-center rounded-full bg-ink-50"
+          accessibilityLabel="Back"
+          hitSlop={4}
+          className="tap -ml-1 mt-2 flex-col h-[40px] w-[40px] items-center justify-center rounded-full bg-ink-50"
         >
           <ChevronRight className="h-[20px] w-[20px] rotate-180 text-ink-700" strokeWidth={2.4} />
         </Btn>
@@ -489,7 +532,7 @@ export function OtpScreen() {
           Verification code
         </P>
         <P className="mt-2.5 text-body-lg leading-[23px] text-ink-500">
-          We sent a 6-digit code to <Span className="font-semibold text-ink-900">{maskMobile(pendingMobile ?? (LIVE ? '' : '9849042187'))}</Span>
+          We sent a {otpLength}-digit code to <Span className="font-semibold text-ink-900">{maskMobile(pendingMobile ?? (LIVE ? '' : '9849042187'))}</Span>
         </P>
         <Btn onPress={nav.back} className="tap mt-2 self-start text-body-sm font-bold text-brand-600">
           Change mobile number
@@ -502,6 +545,7 @@ export function OtpScreen() {
             name="code"
             render={({ field }) => (
               <OtpInput
+                length={otpLength}
                 value={field.value}
                 error={Boolean(rejected)}
                 onChange={(code) => {
@@ -517,7 +561,7 @@ export function OtpScreen() {
         <Div className="mt-5 flex-row items-center justify-between">
           <Span className="text-body-sm text-ink-400">
             Resend code in{' '}
-            <Span className="font-bold tabular-nums text-ink-800">00:{String(remaining).padStart(2, '0')}</Span>
+            <Span className="font-bold tabular-nums text-ink-800">{clock(remaining)}</Span>
           </Span>
           <Btn
             onPress={resend}
@@ -552,7 +596,12 @@ export function ProfileSetupScreen() {
   const profile = useProfile((s) => s.profile)
   /* A new account starts without a photo, as the blueprint shows. */
   const [photo, setPhoto] = React.useState<string | undefined>(undefined)
-  const { control, handleSubmit, watch, setValue, formState } = useForm<ProfileForm>({
+  /* First time (after the OTP) it is a registration, step by step; later it edits the profile on one page.
+     Fixed when the screen opens: the first save marks the profile complete before Home has loaded,
+     and the wizard must not turn into the edit page meanwhile (or if loading then fails). */
+  const [registering] = React.useState(() => !useSession.getState().profileComplete)
+  const [step, setStep] = React.useState<1 | 2 | 3>(1)
+  const { control, handleSubmit, watch, setValue, formState, trigger } = useForm<ProfileForm>({
     resolver: zodResolver(profileSchema),
     defaultValues: {
       name: profile.name,
@@ -560,132 +609,289 @@ export function ProfileSetupScreen() {
       gender: profile.gender,
       email: profile.email,
       bloodGroup: profile.bloodGroup,
-      consent: !LIVE || useSession.getState().profileComplete,
+      consent: !LIVE || !registering,
     },
   })
   const name = watch('name')
 
-  const save = handleSubmit(async (form) => {
-    if (LIVE) {
-      const firstSave = !useSession.getState().profileComplete
-      try {
-        await saveProfile({ name: form.name, dob: form.dob, gender: form.gender, email: form.email, bloodGroup: form.bloodGroup }, firstSave)
-        if (firstSave) await syncAll()
-      } catch (e) {
-        showToast(errorMessage(e, 'We could not save your profile. Please try again.'), 'critical')
+  // Android back goes one step back inside the registration.
+  React.useEffect(() => {
+    if (!registering || step === 1) return
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      setStep((s) => (s > 1 ? ((s - 1) as 1 | 2) : s))
+      return true
+    })
+    return () => sub.remove()
+  }, [registering, step])
+
+  const next = async () => {
+    if (step === 1 && !(await trigger(['name', 'dob', 'gender']))) return
+    if (step === 2 && !(await trigger(['email']))) return
+    setStep((s) => (s < 3 ? ((s + 1) as 2 | 3) : s))
+  }
+
+  const save = handleSubmit(
+    async (form) => {
+      if (LIVE) {
+        const firstSave = registering
+        try {
+          await saveProfile({ name: form.name, dob: form.dob, gender: form.gender, email: form.email, bloodGroup: form.bloodGroup }, firstSave)
+          if (firstSave) await syncAll()
+        } catch (e) {
+          showToast(errorMessage(e, 'We could not save your profile. Please try again.'), 'critical')
+          return
+        }
+        if (firstSave) nav.resetTo('home', 'home')
+        else {
+          showToast('Profile updated')
+          nav.back()
+        }
         return
       }
-      if (firstSave) nav.resetTo('home', 'home')
-      else {
+      const saved = await services.profile.save({
+        ...profile,
+        name: form.name.trim(),
+        firstName: form.name.trim().split(' ')[0],
+        dob: form.dob,
+        age: ageFromDob(form.dob),
+        gender: form.gender,
+        email: form.email,
+        bloodGroup: form.bloodGroup,
+        photo: photo ?? profile.photo,
+      })
+      useProfile.getState().setProfile(saved)
+      const session = useSession.getState()
+      if (!registering) {
         showToast('Profile updated')
         nav.back()
+      } else {
+        session.completeProfile()
+        nav.resetTo('home', 'home')
       }
-      return
-    }
-    const saved = await services.profile.save({
-      ...profile,
-      name: form.name.trim(),
-      firstName: form.name.trim().split(' ')[0],
-      dob: form.dob,
-      age: ageFromDob(form.dob),
-      gender: form.gender,
-      email: form.email,
-      bloodGroup: form.bloodGroup,
-      photo: photo ?? profile.photo,
-    })
-    useProfile.getState().setProfile(saved)
-    const session = useSession.getState()
-    if (session.profileComplete) {
-      showToast('Profile updated')
-      nav.back()
-    } else {
-      session.completeProfile()
-      nav.resetTo('home', 'home')
-    }
-  })
+    },
+    // A field on an earlier step is wrong: go back to it.
+    (errors) => {
+      if (!registering) return
+      if (errors.name || errors.dob || errors.gender) setStep(1)
+      else if (errors.email) setStep(2)
+    },
+  )
 
-  return (
-    <Screen background="bg-white" padBottom={false}>
-      <Div className="flex-1 px-6 pb-[150px]">
-        <StepBar step={3} total={3} className="pt-4" />
-
-        <P className="mt-5 font-display text-[27px] font-extrabold leading-[32px] tracking-[-0.6px] text-ink-900">
-          Complete your profile
-        </P>
-        <P className="mt-2 text-body leading-[21px] text-ink-500">
-          This helps doctors give you safer, more accurate advice.
-        </P>
-
-        {/* Avatar picker (demo only: live profile photos need authenticated image loading, not built yet) */}
-        {!LIVE && <Div className="mt-7  flex-col items-center">
-          <Div className="relative">
-            <Avatar src={photo} name={name || profile.name} size={96} radius={32} />
-            <IconButton
-              size={32}
-              tone="brand"
-              label="Change photo"
-              onClick={() => pickPhoto(setPhoto)}
-              className="absolute -bottom-1 -right-1 ring-[3px] ring-white"
-            >
-              <Camera className="h-[15px] w-[15px]" strokeWidth={2.2} />
-            </IconButton>
-          </Div>
-          <P className="mt-2.5 text-body-sm font-semibold text-brand-600">Add profile photo</P>
-        </Div>}
-
-        <Div className="mt-7 gap-4">
-          <FormInput control={control} name="name" label="Full name" required placeholder="As per government ID" />
-
-          <Div className=" grid-cols-2 gap-3">
-            <FormDate control={control} name="dob" label="Date of birth" required />
-            <FormSelect control={control} name="gender" label="Gender" required options={['Male', 'Female', 'Other']} />
-          </Div>
-
-          <FormInput
-            control={control}
-            name="email"
-            label="Email address"
-            placeholder="you@example.com"
-            inputMode="email"
-            autoCapitalize="none"
+  const aboutFields = (
+    <>
+      <FormInput control={control} name="name" label="Full name" required placeholder="As per government ID" />
+      <Div className=" grid-cols-2 gap-3">
+        <FormDate control={control} name="dob" label="Date of birth" required />
+        <FormSelect control={control} name="gender" label="Gender" required options={['Male', 'Female', 'Other']} />
+      </Div>
+    </>
+  )
+  const healthFields = (
+    <>
+      <Field label="Blood group" hint="Optional. Shown to doctors during emergencies.">
+        <Div className="flex-row flex-wrap gap-2">
+          <ChoiceChips
+            options={BLOOD_GROUPS}
+            value={watch('bloodGroup')}
+            onChange={(b) => setValue('bloodGroup', b)}
+            chipClass="tap h-[40px] w-[58px] rounded-chip text-body-sm font-bold "
           />
+        </Div>
+      </Field>
+      <FormInput
+        control={control}
+        name="email"
+        label="Email address"
+        placeholder="you@example.com"
+        hint="Optional. For receipts, invoices and lab reports."
+        inputMode="email"
+        autoCapitalize="none"
+      />
+    </>
+  )
+  const consentField = (
+    <Controller
+      control={control}
+      name="consent"
+      render={({ field, fieldState }) => (
+        <Field error={fieldState.error?.message}>
+          <Checkbox
+            checked={field.value}
+            onClick={() => field.onChange(!field.value)}
+            label={<>I consent to KDC+ storing my health information securely for the purpose of providing care.</>}
+          />
+        </Field>
+      )}
+    />
+  )
 
-          <Field label="Blood group" hint="Shown to doctors during emergencies.">
-            <Div className="flex-row flex-wrap gap-2">
-              <ChoiceChips
-                options={BLOOD_GROUPS}
-                value={watch('bloodGroup')}
-                onChange={(b) => setValue('bloodGroup', b)}
-                chipClass="tap h-[40px] w-[58px] rounded-chip text-body-sm font-bold "
-              />
+  /* ------------------------------------------------- editing later: one page */
+  if (!registering) {
+    return (
+      <Screen background="bg-white" padBottom={false}>
+        <ScreenHeader title="Edit profile" border={false} />
+        <Div className="flex-1 px-6 pb-[150px]">
+          <P className="mt-2 font-display text-[27px] font-extrabold leading-[32px] tracking-[-0.6px] text-ink-900">Your profile</P>
+          <P className="mt-2 text-body leading-[21px] text-ink-500">This helps doctors give you safer, more accurate advice.</P>
+          {!LIVE && (
+            <Div className="mt-7  flex-col items-center">
+              <Div className="relative">
+                <Avatar src={photo} name={name || profile.name} size={96} radius={32} />
+                <IconButton size={32} tone="brand" label="Change photo" onClick={() => pickPhoto(setPhoto)} className="absolute -bottom-1 -right-1 ring-[3px] ring-white">
+                  <Camera className="h-[15px] w-[15px]" strokeWidth={2.2} />
+                </IconButton>
+              </Div>
+              <P className="mt-2.5 text-body-sm font-semibold text-brand-600">Add profile photo</P>
             </Div>
-          </Field>
+          )}
+          <Div className="mt-7 gap-4">
+            {aboutFields}
+            {healthFields}
+          </Div>
+        </Div>
+        <StickyBar>
+          <Button loading={formState.isSubmitting} onClick={save} icon={<Check className="h-[18px] w-[18px]" strokeWidth={2.6} />}>
+            Save changes
+          </Button>
+        </StickyBar>
+      </Screen>
+    )
+  }
 
-          <Controller
-            control={control}
-            name="consent"
-            render={({ field, fieldState }) => (
-              <Field error={fieldState.error?.message}>
-                <Checkbox
-                  checked={field.value}
-                  onClick={() => field.onChange(!field.value)}
-                  label={
-                    <>
-                      I consent to KDC+ storing my health information securely for the purpose of providing care.
-                    </>
-                  }
-                />
-              </Field>
-            )}
-          />
+  /* ------------------------------------------------- registration: step by step */
+  const STEP = REG_STEPS[step - 1]
+  return (
+    <Screen background="bg-canvas" padTop={false} padBottom={false} statusBackdrop="bg-brand-800">
+      <StatusBar barStyle="light-content" />
+      <Div className="bg-brand-800 px-5 pb-6" style={{ paddingTop: DEVICE.safeTop + 10 }}>
+        <Div className="flex-row items-center justify-between">
+          {step > 1 ? (
+            <IconButton size={38} tone="glass" label="Back" onClick={() => setStep((step - 1) as 1 | 2)}>
+              <ChevronLeft className="h-[20px] w-[20px] text-white" strokeWidth={2.4} />
+            </IconButton>
+          ) : (
+            <Span className="h-[38px]" />
+          )}
+          <Span className="rounded-chip bg-white/10 px-2.5 py-1 text-[10.5px] font-bold uppercase tracking-[.12em] text-white/85">Almost there</Span>
+        </Div>
+        <P className="mt-5 text-[11px] font-bold uppercase tracking-[.14em] text-brand-200">Step {step} of 3</P>
+        <P className="mt-1 font-display text-[26px] font-extrabold leading-[31px] text-white">Create your profile</P>
+        <P className="mt-1 text-body-sm leading-[19px] text-white/70">{STEP.hint}</P>
+        <Div className="mt-5 flex-row items-start">
+          {REG_STEPS.map((s, i) => {
+            const n = (i + 1) as 1 | 2 | 3
+            const done = n < step
+            const current = n === step
+            return (
+              <React.Fragment key={s.title}>
+                <Btn
+                  onPress={() => done && setStep(n)}
+                  className="w-[72px] flex-col items-center gap-1.5"
+                  accessibilityLabel={`Step ${n}: ${s.title}${done ? ', done' : current ? ', current' : ''}`}
+                >
+                  <Span
+                    className={`flex-col h-[34px] w-[34px] items-center justify-center rounded-full ${
+                      done ? 'bg-vital-500' : current ? 'bg-white' : 'border border-white/30 bg-white/5'
+                    }`}
+                  >
+                    {done ? (
+                      <Check className="h-[16px] w-[16px] text-white" strokeWidth={3} />
+                    ) : (
+                      <Span className={`text-[13px] font-bold ${current ? 'text-brand-700' : 'text-white/55'}`}>{n}</Span>
+                    )}
+                  </Span>
+                  <Span className={`text-[11.5px] font-semibold ${current || done ? 'text-white' : 'text-white/50'}`}>{s.title}</Span>
+                </Btn>
+                {i < REG_STEPS.length - 1 && <Span className={`mt-[16px] h-[2px] flex-1 rounded-full ${n < step ? 'bg-vital-500' : 'bg-white/20'}`} />}
+              </React.Fragment>
+            )
+          })}
         </Div>
       </Div>
 
+      <Div className="flex-1 gap-4 px-5 pb-[150px] pt-5">
+        <Div className="flex-row items-start gap-3">
+          <Span className="flex-col h-[40px] w-[40px] shrink-0 items-center justify-center rounded-[12px] bg-brand-50">
+            <STEP.Icon className="h-[19px] w-[19px] text-brand-600" strokeWidth={2.2} />
+          </Span>
+          <Div className="min-w-0 flex-1">
+            <P className="text-title-md text-ink-900">{STEP.heading}</P>
+            <P className="mt-0.5 text-body-sm leading-[19px] text-ink-500">{STEP.body}</P>
+          </Div>
+        </Div>
+
+        {step === 1 && (
+          <Div className="gap-4 rounded-card bg-white p-4 shadow-tile">
+            {!LIVE && (
+              <Div className="flex-col items-center pb-1">
+                <Div className="relative">
+                  <Avatar src={photo} name={name || profile.name} size={84} radius={28} />
+                  <IconButton size={30} tone="brand" label="Change photo" onClick={() => pickPhoto(setPhoto)} className="absolute -bottom-1 -right-1 ring-[3px] ring-white">
+                    <Camera className="h-[14px] w-[14px]" strokeWidth={2.2} />
+                  </IconButton>
+                </Div>
+              </Div>
+            )}
+            {aboutFields}
+          </Div>
+        )}
+        {step === 2 && <Div className="gap-4 rounded-card bg-white p-4 shadow-tile">{healthFields}</Div>}
+        {step === 3 && (
+          <>
+            <Div className="rounded-card bg-white p-4 shadow-tile">
+              <P className="mb-1 text-[11px] font-bold uppercase tracking-[.1em] text-ink-500">Your details</P>
+              <SummaryLine label="Name" value={watch('name')} onEdit={() => setStep(1)} />
+              <SummaryLine label="Date of birth" value={watch('dob')} onEdit={() => setStep(1)} />
+              <SummaryLine label="Gender" value={watch('gender')} onEdit={() => setStep(1)} />
+              <SummaryLine label="Blood group" value={watch('bloodGroup') || 'Not added'} onEdit={() => setStep(2)} />
+              <SummaryLine label="Email" value={watch('email') || 'Not added'} onEdit={() => setStep(2)} last />
+            </Div>
+            <Div className="gap-3 rounded-card bg-white p-4 shadow-tile">
+              {[
+                { Icon: Lock, text: 'Your records are encrypted and only your doctors see them.' },
+                { Icon: EyeOff, text: 'KDC+ never sells or shares your health data for advertising.' },
+                { Icon: ShieldCheck, text: 'You can download or delete your data at any time.' },
+              ].map(({ Icon, text }) => (
+                <Div key={text} className="flex-row items-start gap-2.5">
+                  <Icon className="mt-[2px] h-[15px] w-[15px] shrink-0 text-vital-600" strokeWidth={2.3} />
+                  <P className="flex-1 text-body-sm leading-[19px] text-ink-600">{text}</P>
+                </Div>
+              ))}
+              <Div className="mt-1">{consentField}</Div>
+            </Div>
+          </>
+        )}
+      </Div>
+
       <StickyBar>
-        <Button loading={formState.isSubmitting} onClick={save} icon={<Check className="h-[18px] w-[18px]" strokeWidth={2.6} />}>
-          Complete Profile
-        </Button>
+        {step < 3 ? (
+          <Button onClick={next} icon={<ChevronRight className="h-[18px] w-[18px]" strokeWidth={2.6} />}>
+            {step === 2 && !watch('email') && !watch('bloodGroup') ? 'Skip for now' : 'Continue'}
+          </Button>
+        ) : (
+          <Button loading={formState.isSubmitting} onClick={save} icon={<Check className="h-[18px] w-[18px]" strokeWidth={2.6} />}>
+            Create my account
+          </Button>
+        )}
       </StickyBar>
     </Screen>
+  )
+}
+
+const REG_STEPS = [
+  { title: 'About you', hint: 'Takes about a minute. Doctors see this before your consultation.', heading: 'About you', body: 'Your name as on a government ID, so prescriptions and reports carry it correctly.', Icon: UserRound },
+  { title: 'Health', hint: 'Optional details that help in an emergency.', heading: 'Health and contact', body: 'Both are optional and can be added later from your profile.', Icon: HeartPulse },
+  { title: 'Consent', hint: 'Check your details and agree to secure storage.', heading: 'Review and consent', body: 'Your consent lets KDC+ keep your health records for your care.', Icon: BadgeCheck },
+] as const
+
+function SummaryLine({ label, value, onEdit, last }: { label: string; value: string; onEdit: () => void; last?: boolean }) {
+  return (
+    <Div className={`flex-row items-center gap-3 py-2.5 ${last ? '' : 'border-b border-ink-100'}`}>
+      <P className="w-[104px] text-body-sm text-ink-500">{label}</P>
+      <P className="min-w-0 flex-1 truncate text-body-sm font-semibold text-ink-900">{value || '—'}</P>
+      <Btn onPress={onEdit} className="tap" accessibilityLabel={`Edit ${label}`}>
+        <Span className="text-body-sm font-bold text-brand-600">Edit</Span>
+      </Btn>
+    </Div>
   )
 }

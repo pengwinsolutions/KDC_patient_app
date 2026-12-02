@@ -4,6 +4,10 @@ import type { CartLine, CartPrescription } from '../types'
 import { seedCart } from '../mock-data/mock'
 import { LIVE } from '../services/config'
 import { persistStorage } from './storage'
+import { MAX_QTY_PER_ITEM } from '../domain/catalogue'
+
+/** No more of one medicine than the server takes in an order. */
+const capped = (qty: number) => Math.min(MAX_QTY_PER_ITEM, qty)
 
 interface CartState {
   lines: CartLine[]
@@ -36,8 +40,8 @@ export const useCart = create<CartState>()(
           const existing = s.lines.find((l) => l.medicineId === medicineId)
           return {
             lines: existing
-              ? s.lines.map((l) => (l.medicineId === medicineId ? { medicineId, qty: l.qty + qty } : l))
-              : [...s.lines, { medicineId, qty }],
+              ? s.lines.map((l) => (l.medicineId === medicineId ? { medicineId, qty: capped(l.qty + qty) } : l))
+              : [...s.lines, { medicineId, qty: capped(qty) }],
           }
         }),
       setQty: (medicineId, qty) =>
@@ -45,7 +49,7 @@ export const useCart = create<CartState>()(
           lines:
             qty <= 0
               ? s.lines.filter((l) => l.medicineId !== medicineId)
-              : s.lines.map((l) => (l.medicineId === medicineId ? { medicineId, qty } : l)),
+              : s.lines.map((l) => (l.medicineId === medicineId ? { medicineId, qty: capped(qty) } : l)),
         })),
       remove: (medicineId) => set((s) => ({ lines: s.lines.filter((l) => l.medicineId !== medicineId) })),
       addPrescribed: (medicineIds, prescription) =>

@@ -157,6 +157,7 @@ export function toAddress(a: AddressView): Address {
     area: `${a.area}${a.pincode ? `${PIN_SEPARATOR}${a.pincode}` : ''}`,
     phone: formatMobile(a.phone),
     isDefault: a.isDefault,
+    ...(a.city ? { city: a.city } : {}),
   }
 }
 

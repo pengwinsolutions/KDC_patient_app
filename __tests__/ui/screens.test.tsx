@@ -20,8 +20,8 @@ describe('every screen in the registry', () => {
     resetNav()
   })
 
-  test('registry has all 80 screens', () => {
-    expect(SCREENS).toHaveLength(80)
+  test('registry has all 83 screens', () => {
+    expect(SCREENS).toHaveLength(83)
   })
 
   test.each(SCREENS.map((s) => [s.id, s.Component] as const))('%s renders', async (_id, Component) => {
@@ -44,14 +44,14 @@ describe('first-view copy matches the blueprint', () => {
     ['select-slot', ['Monday, 6 October 2025', 'Mon, 6 Oct · 5:30 PM', '₹800']],
     ['summary', ['Mon, 6 Oct 2025 · 5:30 PM', 'Total payable', '₹649', 'Free cancellation until 4:30 PM', 'Aarav Sharma (Self)']],
     ['booking-success', ['KDC2410A4821', 'Mon, 6 Oct', '5:30 PM', '15 min · Video']],
-    ['appointments', ['Upcoming', 'Later this week', 'Past consultations']],
+    ['appointments', ['Upcoming', 'Coming up']],
     ['appointment-detail', ['Starting in 28 minutes', 'Today, 5 Oct 2025 · 5:30 PM', 'Discount (KDC50)', '₹799']],
     ['cart', ['3 items', 'Prescription verified', 'Dr. Arjun Mehta · KDC-RX-2025-48219', 'Item total (3)', '₹327', '₹245']],
-    ['order-tracking', ['KDC-PH-99421', 'Arriving today by 7:30 PM', '3 items · ₹245', 'Step 4 of 5 · Out for delivery', 'Expected by 7:30 PM']],
+    ['order-tracking', ['KDC-PH-99421', 'Arriving today by 7:30 PM', '3 items · ₹245', 'Step 4 of 5 · On the way', 'Expected by 7:30 PM']],
     ['orders-home', ['Out for delivery', 'Telma 40, Rosuvas 10, Ecosprin 75', 'Tue, 7 Oct · 7:00 – 8:00 AM', 'Report ready', '₹263']],
     ['diagnostic-slot', ['This test needs 10–12 hours of fasting', 'Tue, 7 Oct · 7:00–8:00 AM', '₹412', '₹549']],
     ['diagnostic-confirm', ['KDC-DX-77215', 'Home Collection', '7:00 AM – 8:00 AM', '₹412']],
-    ['diagnostic-tracking', ['Step 3 of 5 · Awaiting collection', 'Fasting required from 9:00 PM tonight', 'Booking confirmed']],
+    ['diagnostic-tracking', ['Awaiting collection', 'Booked', 'Collected', 'At lab', 'Fasting required from 9:00 PM tonight', 'Booking confirmed']],
     ['lab-select', ['Lipid Profile — Complete', 'Dr. Lal PathLabs · 1.2 km']],
     ['test-search', ['8 tests found']],
     ['medicine-search', ['8 results for “tab”']],

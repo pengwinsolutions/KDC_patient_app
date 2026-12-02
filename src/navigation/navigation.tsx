@@ -1,5 +1,6 @@
 import { useCallback, useMemo } from 'react';
 import { CommonActions, StackActions, useNavigation, useRoute } from '@react-navigation/native';
+import { useSession } from '../store/session';
 
 /** Bottom-navigation destinations. */
 export type TabId = 'home' | 'doctors' | 'appointments' | 'orders' | 'profile' | 'patients' | 'earnings';
@@ -26,6 +27,12 @@ export const routes = {
   aliases: {} as Record<string, string>,
   tabRoots: new Set<string>(),
 };
+
+/** Back with no history goes Home, but only once the patient is signed in with a profile. */
+function hasHome() {
+  const s = useSession.getState();
+  return Boolean(s.token) && s.profileComplete;
+}
 
 /** True when a QA launch opened a specific screen; timed redirects stay put. */
 export const devLaunch = { active: false };
@@ -59,7 +66,9 @@ export function useNav(): NavState {
 
   const back = useCallback(() => {
     if (navigation.canGoBack()) navigation.goBack();
-  }, [navigation]);
+    // Nothing underneath (opened by a reset or a link): a signed-in patient lands on Home.
+    else if (!routes.tabRoots.has(route.name) && hasHome()) navigation.dispatch(resetAction('home'));
+  }, [navigation, route.name]);
 
   const resetTo = useCallback<NavState['resetTo']>((id) => navigation.dispatch(resetAction(id)), [navigation]);
 

@@ -1,23 +1,13 @@
 /**
- * The live consultation call (LiveKit). The waiting room hands over the credentials the server
- * issued; this asks for permissions, starts the audio session, connects, and shows the doctor,
- * the patient's own preview and the controls. Drops and reconnections are reported to the server.
+ * The live consultation call (VideoSDK). The waiting room hands over the credentials the server
+ * issued; this asks for permissions, joins the room, and shows the doctor, the patient's own
+ * preview and the controls. Drops and reconnections are reported to the server.
  */
 import React from 'react'
-import { Linking, Platform } from 'react-native'
-import {
-  AudioSession,
-  LiveKitRoom,
-  VideoTrack,
-  isTrackReference,
-  useLocalParticipant,
-  useRemoteParticipants,
-  useRoomContext,
-  useTracks,
-} from '@livekit/react-native'
-import { ConnectionQuality, DisconnectReason, RoomEvent, Track } from 'livekit-client'
+import { Alert, Linking } from 'react-native'
+import { MediaStream, RTCView, RoomProvider, useMediaDevice, useParticipant, useRoom } from '@videosdk.live/react-native-sdk'
 import { Div, P, Span } from '../components/primitives/index'
-import { Mic, MicOff, PhoneOff, ShieldCheck, SignalHigh, Video, VideoOff, Volume2, Wifi } from '../components/primitives/icons'
+import { Mic, MicOff, PhoneOff, RefreshCw, ShieldCheck, SignalHigh, Video, VideoOff, Volume2, Wifi } from '../components/primitives/icons'
 import { Screen, DEVICE } from '../components/ui/Screen'
 import { Button, IconButton } from '../components/ui/Button'
 import { Avatar, VerifiedMark } from '../components/ui/Display'
@@ -25,6 +15,7 @@ import { formatTimer } from '../domain/schedule'
 import { reportConnection, type MediaCredentials } from '../services/live/consultations'
 import { requestCallPermissions, type CallMode } from './permissions'
 import { SelfViewFrame } from './SelfViewFrame';
+import { useHardwareBack } from '../hooks/useHardwareBack'
 
 export interface CallPeer {
   name: string
@@ -38,6 +29,8 @@ interface LiveCallProps {
   /** The appointment code, for reporting drops to the server. */
   code: string
   doctor: CallPeer
+  /** The patient's name, as the doctor sees it in the room. */
+  selfName?: string
   /** Server time the consultation started (the doctor's clock), when known. */
   startedAt: number | null
   /** The server says the consultation is over. */
@@ -59,14 +52,6 @@ export function LiveCall(props: LiveCallProps) {
     }
   }, [props.mode, attempt])
 
-  React.useEffect(() => {
-    if (permission !== 'granted') return
-    void AudioSession.startAudioSession()
-    return () => {
-      void AudioSession.stopAudioSession()
-    }
-  }, [permission])
-
   if (permission === 'checking') return <CallMessage title="Getting your call ready…" />
   if (permission === 'denied') {
     return (
@@ -79,17 +64,24 @@ export function LiveCall(props: LiveCallProps) {
       />
     )
   }
+  const { media, mode } = props
   return (
-    <LiveKitRoom
-      serverUrl={props.media.url}
-      token={props.media.token}
-      connect={!props.ended}
-      audio
-      video={props.mode === 'video'}
-      options={{ adaptiveStream: { pixelDensity: 'screen' }, dynacast: true }}
+    <RoomProvider
+      config={{
+        roomId: media.roomId,
+        participantId: media.participantId,
+        participantName: props.selfName || 'Patient',
+        micEnabled: true,
+        camEnabled: mode === 'video',
+        defaultCamera: 'front',
+      }}
+      token={media.token}
+      // Joins as the provider mounts (the SDK's way: a join() from a mount effect fails). Not
+      // when the consultation is already over.
+      joinWithoutUserInteraction={!props.ended}
     >
       <CallStage {...props} />
-    </LiveKitRoom>
+    </RoomProvider>
   )
 }
 
@@ -97,59 +89,114 @@ type Link = 'connecting' | 'connected' | 'reconnecting' | 'lost'
 
 /** Inside the room: the picture, the state and the controls. */
 function CallStage({ mode, code, doctor, startedAt, ended, onLeave, onFinished }: LiveCallProps) {
-  const room = useRoomContext()
   const [link, setLink] = React.useState<Link>('connecting')
-  const [quality, setQuality] = React.useState<ConnectionQuality>(ConnectionQuality.Unknown)
+  const [weak, setWeak] = React.useState(false)
   const [connectedAt, setConnectedAt] = React.useState<number | null>(null)
+  const [doctorLeft, setDoctorLeft] = React.useState(false)
   // A phone call is held to the ear; a video call is watched, so it's on the speaker.
   const [speaker, setSpeaker] = React.useState(mode === 'video')
+  /** Whether a drop was reported and not yet followed by "reconnected". */
+  const dropped = React.useRef(false)
+  /** The patient left (or the consultation ended): the room closing isn't a drop. */
+  const leaving = React.useRef(false)
 
-  React.useEffect(() => {
-    const onConnected = () => {
+  const reportDrop = React.useCallback(() => {
+    if (leaving.current || dropped.current) return
+    dropped.current = true
+    void reportConnection(code, 'dropped').catch(() => undefined)
+  }, [code])
+
+  const room = useRoom({
+    onRoomJoined: () => {
       setLink('connected')
       setConnectedAt((t) => t ?? Date.now())
-    }
-    const onReconnecting = () => setLink('reconnecting')
-    const onReconnected = () => {
-      setLink('connected')
-      void reportConnection(code, 'reconnected').catch(() => undefined)
-    }
-    const onDisconnected = (reason?: DisconnectReason) => {
-      if (reason === DisconnectReason.CLIENT_INITIATED) return
+    },
+    onRoomStateChanged: ({ roomState }) => {
+      if (leaving.current) return
+      if (roomState === 'RECONNECTING') {
+        setLink('reconnecting')
+        reportDrop()
+      } else if (roomState === 'CONNECTED') {
+        setLink('connected')
+        setConnectedAt((t) => t ?? Date.now())
+        if (dropped.current) {
+          dropped.current = false
+          void reportConnection(code, 'reconnected').catch(() => undefined)
+        }
+      } else if (roomState === 'FAILED' || roomState === 'DISCONNECTED') {
+        setLink('lost')
+        reportDrop()
+      }
+    },
+    onRoomLeft: () => {
+      if (leaving.current) return
       setLink('lost')
-      void reportConnection(code, 'dropped').catch(() => undefined)
-    }
-    const onQuality = (q: ConnectionQuality, p: { isLocal?: boolean }) => p.isLocal && setQuality(q)
-    room.on(RoomEvent.Connected, onConnected)
-    room.on(RoomEvent.Reconnecting, onReconnecting)
-    room.on(RoomEvent.Reconnected, onReconnected)
-    room.on(RoomEvent.Disconnected, onDisconnected)
-    room.on(RoomEvent.ConnectionQualityChanged, onQuality)
-    return () => {
-      room.off(RoomEvent.Connected, onConnected)
-      room.off(RoomEvent.Reconnecting, onReconnecting)
-      room.off(RoomEvent.Reconnected, onReconnected)
-      room.off(RoomEvent.Disconnected, onDisconnected)
-      room.off(RoomEvent.ConnectionQualityChanged, onQuality)
-    }
-  }, [room, code])
+      reportDrop()
+    },
+    onParticipantJoined: () => setDoctorLeft(false),
+    onParticipantLeft: () => setDoctorLeft(true),
+    onQualityLimitation: ({ state }) => setWeak(state === 'detected'),
+  })
+  const { getMics } = useMediaDevice()
 
+  const localId = room.localParticipant?.id
+  const remoteIds = [...(room.participants?.values() ?? [])].filter((p) => !p.local && p.id !== localId).map((p) => p.id)
+  const doctorId = remoteIds[0]
+  // Tap the small tile to swap: your camera full screen, the doctor in the tile.
+  const [swapped, setSwapped] = React.useState(false)
+  const doctorPresent = remoteIds.length > 0
+  const joined = link !== 'connecting'
+
+  // Leave the room exactly once: on hanging up, when the consultation ends, or on leaving the screen.
+  const leaveRef = React.useRef(room.leave)
+  leaveRef.current = room.leave
+  const leaveRoom = React.useCallback(() => {
+    if (leaving.current) return
+    leaving.current = true
+    void Promise.resolve()
+      .then(() => leaveRef.current())
+      .catch(() => undefined)
+  }, [])
   React.useEffect(() => {
-    const output = Platform.OS === 'ios' ? (speaker ? 'force_speaker' : 'default') : speaker ? 'speaker' : 'earpiece'
-    void AudioSession.selectAudioOutput(output).catch(() => undefined)
-  }, [speaker])
+    if (ended) leaveRoom()
+  }, [ended, leaveRoom])
+  React.useEffect(() => leaveRoom, [leaveRoom])
 
-  const { localParticipant, isMicrophoneEnabled, isCameraEnabled } = useLocalParticipant()
-  const doctorPresent = useRemoteParticipants().length > 0
-  const cameras = useTracks([Track.Source.Camera], { onlySubscribed: false })
-  const remoteCamera = cameras.find((t) => !t.participant.isLocal && isTrackReference(t) && !t.publication.isMuted)
-  const ownCamera = cameras.find((t) => t.participant.isLocal && isTrackReference(t) && !t.publication.isMuted)
+  // The audio route: the loudspeaker or the earpiece (once in the room; the SDK rejects it before).
+  React.useEffect(() => {
+    if (!joined || ended) return
+    let live = true
+    getMics().then(
+      (devices) => {
+        const wanted = speaker ? /speaker/i : /earpiece|receiver/i
+        const device = devices.find((d) => wanted.test(d.deviceId) || wanted.test(d.label))
+        if (live && device) void room.changeMic(device.deviceId).catch(() => undefined)
+      },
+      () => undefined,
+    )
+    return () => {
+      live = false
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- re-route only when the choice or the connection changes
+  }, [speaker, joined, ended])
 
-  // LiveKitRoom owns the connection: it disconnects once when `connect` turns false (the
-  // consultation ended) or when this screen unmounts (leaving). Disconnecting here as well raced
-  // that teardown and left LiveKit's keep-alive timer running ("ping timeout" after the call).
-  const leave = onLeave
+  const micOn = room.isMicEnabled
+  const camOn = room.isCamEnabled
+  const leave = () => {
+    leaveRoom()
+    onLeave()
+  }
   const finish = onFinished
+  // Leaving by accident (the red button or Android back) asks first, and says how to come back.
+  const confirmLeave = () =>
+    Alert.alert('Leave the call?', 'The consultation keeps running. You can rejoin from Home or your appointment until the doctor ends it.', [
+      { text: 'Stay', style: 'cancel' },
+      { text: 'Leave call', style: 'destructive', onPress: leave },
+    ])
+  useHardwareBack(() => {
+    if (ended) finish()
+    else confirmLeave()
+  })
 
   const status = ended
     ? 'The consultation has ended'
@@ -159,24 +206,31 @@ function CallStage({ mode, code, doctor, startedAt, ended, onLeave, onFinished }
         ? 'Connecting…'
         : doctorPresent
           ? null
-          : `Waiting for ${doctor.name} to join`
+          : doctorLeft
+            ? `${doctor.name} left the call. Waiting for them to rejoin…`
+            : `Waiting for ${doctor.name} to join`
   const seconds = useCallSeconds(doctorPresent ? (startedAt ?? connectedAt) : null)
-  const weak = quality === ConnectionQuality.Poor || quality === ConnectionQuality.Lost
+  const poor = weak || link === 'reconnecting'
 
   const controls = (
-    <Div className="flex-row items-center justify-center gap-4 rounded-[26px] bg-white/10 p-2.5 ring-1 ring-inset ring-white/14">
-      <IconButton size={56} tone={isMicrophoneEnabled ? 'glass' : 'glassActive'} label={isMicrophoneEnabled ? 'Mute' : 'Unmute'} onClick={() => void localParticipant.setMicrophoneEnabled(!isMicrophoneEnabled)}>
-        {isMicrophoneEnabled ? <Mic className="h-[22px] w-[22px]" strokeWidth={2.1} /> : <MicOff className="h-[22px] w-[22px]" strokeWidth={2.1} />}
+    <Div className="flex-row items-center justify-center gap-3 rounded-[26px] bg-white/10 p-2.5 ring-1 ring-inset ring-white/14">
+      <IconButton size={56} tone={micOn ? 'glass' : 'glassActive'} label={micOn ? 'Mute' : 'Unmute'} onClick={() => void (micOn ? room.muteMic() : room.unmuteMic()).catch(() => undefined)}>
+        {micOn ? <Mic className="h-[22px] w-[22px]" strokeWidth={2.1} /> : <MicOff className="h-[22px] w-[22px]" strokeWidth={2.1} />}
       </IconButton>
       {mode === 'video' && (
-        <IconButton size={56} tone={isCameraEnabled ? 'glass' : 'glassActive'} label={isCameraEnabled ? 'Turn camera off' : 'Turn camera on'} onClick={() => void localParticipant.setCameraEnabled(!isCameraEnabled)}>
-          {isCameraEnabled ? <Video className="h-[22px] w-[22px]" strokeWidth={2.1} /> : <VideoOff className="h-[22px] w-[22px]" strokeWidth={2.1} />}
+        <IconButton size={56} tone={camOn ? 'glass' : 'glassActive'} label={camOn ? 'Turn camera off' : 'Turn camera on'} onClick={() => void (camOn ? room.disableCam() : room.enableCam()).catch(() => undefined)}>
+          {camOn ? <Video className="h-[22px] w-[22px]" strokeWidth={2.1} /> : <VideoOff className="h-[22px] w-[22px]" strokeWidth={2.1} />}
+        </IconButton>
+      )}
+      {mode === 'video' && camOn && (
+        <IconButton size={56} tone="glass" label="Switch camera" onClick={() => void room.changeCam().catch(() => undefined)}>
+          <RefreshCw className="h-[22px] w-[22px]" strokeWidth={2.1} />
         </IconButton>
       )}
       <IconButton size={56} tone={speaker ? 'glassActive' : 'glass'} label={speaker ? 'Speaker on' : 'Speaker off'} onClick={() => setSpeaker((s) => !s)}>
         <Volume2 className="h-[22px] w-[22px]" strokeWidth={2.1} />
       </IconButton>
-      <IconButton size={56} tone="danger" label="Leave call" onClick={leave}>
+      <IconButton size={56} tone="danger" label="Leave call" onClick={confirmLeave}>
         <PhoneOff className="h-[22px] w-[22px]" strokeWidth={2.2} />
       </IconButton>
     </Div>
@@ -194,8 +248,8 @@ function CallStage({ mode, code, doctor, startedAt, ended, onLeave, onFinished }
         </Div>
         <Div className="flex-row shrink-0 items-center gap-2">
           <Span className="flex-row items-center gap-1.5 rounded-chip bg-black/30 px-2.5 py-1.5">
-            {weak ? <Wifi className="h-[13px] w-[13px] text-caution-400" strokeWidth={2.6} /> : <SignalHigh className="h-[13px] w-[13px] text-vital-500" strokeWidth={2.6} />}
-            <Span className="text-caption font-semibold text-white">{weak ? 'Weak' : mode === 'video' ? 'HD' : 'HD voice'}</Span>
+            {poor ? <Wifi className="h-[13px] w-[13px] text-caution-400" strokeWidth={2.6} /> : <SignalHigh className="h-[13px] w-[13px] text-vital-500" strokeWidth={2.6} />}
+            <Span className="text-caption font-semibold text-white">{poor ? 'Weak' : mode === 'video' ? 'HD' : 'HD voice'}</Span>
           </Span>
           {seconds !== null && (
             <Span className="flex-row items-center gap-1.5 rounded-chip bg-black/30 px-2.5 py-1.5 tabular-nums">
@@ -226,7 +280,7 @@ function CallStage({ mode, code, doctor, startedAt, ended, onLeave, onFinished }
           <Div className="flex-1 items-center justify-center">
             <Avatar src={doctor.photo} name={doctor.name} size={150} radius={52} className="shadow-lift" />
             <P className="mt-6 text-title-lg text-white">{doctor.name}</P>
-            <P className="mt-1.5 text-body-lg text-white/70">{status ?? 'On the call'}</P>
+            <P className="mt-1.5 px-8 text-center text-body-lg text-white/70">{status ?? 'On the call'}</P>
           </Div>
           {footer}
         </Div>
@@ -234,18 +288,45 @@ function CallStage({ mode, code, doctor, startedAt, ended, onLeave, onFinished }
     )
   }
 
+  const doctorView = (url: string | null) => (
+    <>
+      {url && !ended ? (
+        <RTCView streamURL={url} style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }} objectFit="cover" zOrder={0} />
+      ) : (
+        <Div className="absolute inset-0 items-center justify-center bg-ink-900">
+          <Avatar src={doctor.photo} name={doctor.name} size={120} radius={42} />
+          <P className="mt-5 px-8 text-center text-body-lg text-white/80">{status ?? `${doctor.name}’s camera is off`}</P>
+        </Div>
+      )}
+      {status && url && (
+        <Div className="absolute inset-x-0 items-center" style={{ bottom: DEVICE.safeBottom + 104 }}>
+          <Span className="rounded-chip bg-black/55 px-3 py-1.5 text-body-sm font-semibold text-white">{status}</Span>
+        </Div>
+      )}
+    </>
+  )
+
   return (
     <Screen background="bg-black" padTop={false} padBottom={false}>
       <Div className="relative h-full w-full">
-        {remoteCamera && isTrackReference(remoteCamera) && !ended ? (
-          <VideoTrack trackRef={remoteCamera} style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }} objectFit="cover" />
+        {swapped && !ended && localId ? (
+          // Your own camera full screen (a new view: Android fixes a video's layer when it's created).
+          <Camera key="own-big" participantId={localId}>
+            {(url) =>
+              url ? (
+                <RTCView streamURL={url} style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }} objectFit="cover" setMirror zOrder={0} />
+              ) : (
+                <Div className="absolute inset-0 items-center justify-center bg-ink-900">
+                  <VideoOff className="h-[30px] w-[30px] text-white/60" strokeWidth={1.9} />
+                  <P className="mt-3 text-body-lg text-white/80">Your camera is off</P>
+                </Div>
+              )
+            }
+          </Camera>
+        ) : doctorId ? (
+          <Camera key="doctor-big" participantId={doctorId}>{doctorView}</Camera>
         ) : (
-          <Div className="absolute inset-0 items-center justify-center bg-ink-900">
-            <Avatar src={doctor.photo} name={doctor.name} size={120} radius={42} />
-            <P className="mt-5 px-8 text-center text-body-lg text-white/80">
-              {status ?? `${doctor.name}’s camera is off`}
-            </P>
-          </Div>
+          doctorView(null)
         )}
         <Div
           className="absolute inset-x-0 top-0 h-[200px]"
@@ -253,28 +334,54 @@ function CallStage({ mode, code, doctor, startedAt, ended, onLeave, onFinished }
         />
         {header}
 
-        {/* Your own preview */}
-        <SelfViewFrame width={104} height={146} style={{ right: 16, top: DEVICE.safeTop + 92 }}>
-          {(size) =>
-            ownCamera && isTrackReference(ownCamera) ? (
-              <VideoTrack trackRef={ownCamera} style={size} objectFit="cover" mirror zOrder={1} />
-            ) : (
+        {/* Small tile: your preview (or the doctor after a swap). Drag to move; tap to swap. */}
+        <SelfViewFrame
+          width={104}
+          height={146}
+          bounds={{ top: DEVICE.safeTop + 92, bottom: DEVICE.safeBottom + 104 }}
+          label={swapped && !ended ? doctor.name.replace(/^Dr\.?\s*/, 'Dr. ').split(' ').slice(0, 2).join(' ') : 'You'}
+          onPress={localId && !ended ? () => setSwapped((v) => !v) : undefined}
+          accessibilityLabel={swapped && !ended ? `${doctor.name}’s video. Tap to make it full screen` : 'Your video. Tap to make it full screen'}
+        >
+          {(size) => {
+            const off = (
               <Div className="h-full w-full items-center justify-center">
                 <VideoOff className="h-[20px] w-[20px] text-white/60" strokeWidth={2.2} />
               </Div>
             )
-          }
+            if (swapped && !ended) {
+              const doctorOff = (
+                <Div className="h-full w-full items-center justify-center">
+                  <Avatar src={doctor.photo} name={doctor.name} size={48} radius={16} />
+                </Div>
+              )
+              return doctorId ? (
+                <Camera key="doctor-tile" participantId={doctorId}>
+                  {(url) => (url && !ended ? <RTCView streamURL={url} style={size} objectFit="cover" zOrder={1} /> : doctorOff)}
+                </Camera>
+              ) : (
+                doctorOff
+              )
+            }
+            return localId ? (
+              <Camera key="own-tile" participantId={localId}>{(url) => (url ? <RTCView streamURL={url} style={size} objectFit="cover" setMirror zOrder={1} /> : off)}</Camera>
+            ) : (
+              off
+            )
+          }}
         </SelfViewFrame>
-
-        {status && remoteCamera && (
-          <Div className="absolute inset-x-0 items-center" style={{ bottom: DEVICE.safeBottom + 104 }}>
-            <Span className="rounded-chip bg-black/55 px-3 py-1.5 text-body-sm font-semibold text-white">{status}</Span>
-          </Div>
-        )}
         {footer}
       </Div>
     </Screen>
   )
+}
+
+/** A participant's camera as a stream URL for RTCView, or null while it's off. */
+function Camera({ participantId, children }: { participantId: string; children: (url: string | null) => React.ReactNode }) {
+  const { webcamOn, webcamStream } = useParticipant(participantId)
+  const track = webcamOn ? webcamStream?.track : undefined
+  const url = React.useMemo(() => (track ? new MediaStream([track]).toURL() : null), [track])
+  return <>{children(url)}</>
 }
 
 /** Seconds on the call, from `since`; null until the doctor is on the call. */

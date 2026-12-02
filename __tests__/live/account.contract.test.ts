@@ -119,6 +119,12 @@ liveSuite('the patient app on the live backend: account', () => {
     expect(t.id).toBeTruthy()
     const list = await support.loadTickets()
     expect(list.rows.map((r) => r.id)).toContain(t.id)
+    // My tickets: the thread, a reply, and marking it solved.
+    const view = await support.loadTicket(t.id)
+    expect(view.thread[0]).toMatchObject({ from: 'requester', text: 'My lab report from yesterday is not showing up.' })
+    const replied = await support.replyToTicket(t.id, 'It is the CBC from Tuesday.')
+    expect(replied.thread.at(-1)).toMatchObject({ from: 'requester', text: 'It is the CBC from Tuesday.' })
+    expect((await support.resolveTicket(t.id)).status).toBe('resolved')
   })
 
   it('deleting the account: SMS code, everything erased, old session dead, the number starts fresh', async () => {

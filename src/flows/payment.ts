@@ -44,8 +44,19 @@ export type PaymentIntent = {
       address: string
       bill: Bill
       testName: string
+      /** Live: the family member to test (their member id); the account holder when absent. */
+      memberId?: string
     }
-  | { kind: 'pharmacy'; lines: CartLine[]; address: string; slot: string; bill: Bill; itemCount: number }
+  | {
+      kind: 'pharmacy'
+      lines: CartLine[]
+      address: string
+      slot: string
+      bill: Bill
+      itemCount: number
+      /** Live: whose medicines these are (member id); the account holder when absent. */
+      memberId?: string
+    }
   | { kind: 'membership'; planId: string; planName: string }
 )
 
@@ -71,7 +82,7 @@ export const useCheckout = create<CheckoutState>((set) => ({
 
 export type PaymentOutcome =
   | { ok: true; screen: string; params?: Record<string, unknown> }
-  | { ok: false; reason: string; cancelled?: boolean; pending?: boolean; refunded?: boolean; /** The delivery pincode isn't served: nothing was charged; pick another address. */ notServiceable?: boolean }
+  | { ok: false; reason: string; cancelled?: boolean; pending?: boolean; refunded?: boolean; /** The delivery pincode isn't served: nothing was charged; pick another address. */ notServiceable?: boolean; /** The delivery window closed before the order was placed: nothing was charged; pick another. */ slotGone?: boolean }
 
 const today = () => formatShortYear(MOCK_TODAY).replace(/^\w+, /, '')
 

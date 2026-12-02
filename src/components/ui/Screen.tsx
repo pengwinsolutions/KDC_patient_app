@@ -1,6 +1,6 @@
-import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { Dimensions, Keyboard, KeyboardAvoidingView, Platform, RefreshControl, ScrollView, StatusBar, TextInput, View } from 'react-native';
-import { initialWindowMetrics } from 'react-native-safe-area-context';
+import { initialWindowMetrics, SafeAreaInsetsContext } from 'react-native-safe-area-context';
 import { colorValue, Div, fieldFocusListeners, flatten, parseClasses } from '../primitives';
 
 /**
@@ -78,7 +78,7 @@ function bottomPaddingOf(node: any): number {
 function androidTail(padBottom: boolean, hasFooter: boolean, inTabs: boolean, scrolls: boolean) {
   if (Platform.OS !== 'android') return 0;
   if (hasFooter) return Math.max(0, footerInset() - 34);
-  if (inTabs) return Math.max(0, tabBarInset() - 24);
+  if (inTabs) return Math.max(0, tabBarInset() - 14); // the tab bar is ~10 pt taller than the iPhone blueprint's
   if (padBottom) return 16;
   /* A page that scrolls must be able to bring its end above the bar; one that
      fits keeps its full height, which its own bottom-anchored layout relies on. */
@@ -114,6 +114,8 @@ export function Screen({
   className = '',
   scrollRef,
   topScrim,
+  statusBackdrop,
+  safeBottom = false,
   onRefresh,
 }: {
   /** Pull-to-refresh: called on pull; the spinner shows until it settles. */
@@ -124,7 +126,20 @@ export function Screen({
   padBottom?: boolean;
   className?: string;
   scrollRef?: React.Ref<any>;
+  /** false: nothing is drawn behind the status bar (full-bleed media such as a call). */
   topScrim?: boolean;
+  /**
+   * The colour (a bg-… class) behind the status bar once the page scrolls, for screens whose own
+   * header runs under the status bar (padTop={false}), e.g. a dark or brand header. Defaults to
+   * the screen background.
+   */
+  statusBackdrop?: string;
+  /**
+   * Long lists with no footer: a solid strip in the screen's colour over the system navigation
+   * bar (gesture line or buttons), as the top has behind the status bar, so results never run
+   * under it; the end of the list stops above it. Uses the live inset.
+   */
+  safeBottom?: boolean;
 }) {
   const nodes = flatten(children);
   const firstBody = nodes.findIndex((n) => !isOverlay(n));
@@ -133,6 +148,7 @@ export function Screen({
   const body = nodes.filter((n) => !isOverlay(n));
   const stickyHeaderIndices = body.flatMap((n, i) => (isSticky(n) ? [i] : []));
   const inTabs = useContext(InTabs);
+  const liveBottom = useContext(SafeAreaInsetsContext)?.bottom ?? 0;
   const size = useRef({ view: 0, content: 0 });
   const scroller = useRef<any>(null);
   const scrollY = useRef(0);
@@ -185,6 +201,10 @@ export function Screen({
      the footer grows with its content, the safe area and the font size; when the guess is short,
      the end of the page can't scroll out from under the footer. */
   const [footerHeight, setFooterHeight] = useState(0);
+  // Stable, so a footer's unmount cleanup (reporting 0) runs only when it really goes away.
+  const reportFooter = useCallback((h: number) => setFooterHeight((prev) => (Math.abs(prev - h) < 1 ? prev : h)), []);
+  // A sticky footer (e.g. View cart) already covers the navigation bar; the strip is for when there's none.
+  const bottomStrip = safeBottom && !footerHeight ? Math.max(liveBottom, DEVICE.safeBottom) : 0;
   const [scrolled, setScrolled] = useState(false);
   const measure = () => {
     const { view, content } = size.current;
@@ -193,10 +213,15 @@ export function Screen({
   const tail = androidTail(padBottom, front.some((n: any) => n?.type?.footerBar), inTabs, scrolls);
   const tailRef = useRef(tail);
   tailRef.current = tail;
-  /* The web blurs content passing under the clock; here the screen's own
-     background fades in over that strip once the page has scrolled. */
-  const scrim = (topScrim ?? padTop) && scrolled && !isSticky(body[0]);
-  const scrimColor = colorValue(background.replace(/^bg-/, '')) ?? '#EBF0F6';
+  /* The status bar is see-through (edge to edge), so the screen paints a solid strip behind it:
+     content scrolling up must never run under the clock and icons. Screens with padding on top
+     keep the strip all the time (it matches the page, so it's invisible until something scrolls
+     under it); screens whose header runs under the status bar show it once they scroll, in the
+     header's colour. A header pinned from the top paints its own. */
+  const backdropClass = (padTop ? background : statusBackdrop ?? background).replace(/^bg-/, '');
+  const backdropColor = colorValue(backdropClass) ?? '#EBF0F6';
+  const scrim = topScrim !== false && !isSticky(body[0]) && (padTop || scrolled);
+  const hairline = padTop && scrolled;
 
   /* A header pinned from the top paints its own safe area, so the scroller
      must not add one above it. */
@@ -228,7 +253,7 @@ export function Screen({
             flexGrow: 1,
             paddingTop: padTop && !topSticky ? DEVICE.safeTop : 0,
             paddingBottom: Math.max(
-              (padBottom ? DEVICE.safeBottom : 0) + tail,
+              bottomStrip ? bottomStrip + 16 : (padBottom ? DEVICE.safeBottom : 0) + tail,
               footerHeight ? footerHeight + FOOTER_GAP - bottomPaddingOf(body[body.length - 1]) : 0,
             ),
           }}
@@ -237,7 +262,9 @@ export function Screen({
               child's web offsets are kept one level down. */}
           {body.map((n, i) =>
             isSticky(n) ? (
-              <View key={i}>
+              // Above the page on Android too: views with a shadow (cards, timeline ticks) are drawn
+              // over siblings without one, so the pinned header's wrapper gets the top elevation.
+              <View key={i} style={{ zIndex: 40, elevation: 30, shadowColor: 'transparent' }}>
                 <DirectStickyHeader.Provider value={true}>{n}</DirectStickyHeader.Provider>
               </View>
             ) : (
@@ -250,12 +277,17 @@ export function Screen({
         <View
           pointerEvents="none"
           style={{
-            position: 'absolute', top: 0, left: 0, right: 0, height: DEVICE.safeTop + 14, zIndex: 45,
-            experimental_backgroundImage: `linear-gradient(180deg, ${scrimColor} ${Math.round((DEVICE.safeTop / (DEVICE.safeTop + 14)) * 100)}%, rgba(255,255,255,0) 100%)`,
-          } as any}
+            position: 'absolute', top: 0, left: 0, right: 0, height: DEVICE.safeTop, zIndex: 45,
+            backgroundColor: backdropColor,
+            borderBottomWidth: hairline ? 1 : 0,
+            borderBottomColor: 'rgba(11,31,51,0.07)',
+          }}
         />
       )}
-      <FooterLayout.Provider value={(h) => setFooterHeight((prev) => (Math.abs(prev - h) < 1 ? prev : h))}>{front}</FooterLayout.Provider>
+      {bottomStrip > 0 && (
+        <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: bottomStrip, zIndex: 45, backgroundColor: backdropColor }} />
+      )}
+      <FooterLayout.Provider value={reportFooter}>{front}</FooterLayout.Provider>
     </Div>
   );
 }

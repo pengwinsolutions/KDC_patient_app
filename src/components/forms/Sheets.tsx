@@ -2,7 +2,7 @@ import React, { useEffect } from 'react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import type { Address, FamilyMember } from '../../types'
-import { Div, Span } from '../primitives'
+import { Btn, Div, Span } from '../primitives'
 import { Button } from '../ui/Button'
 import { Field, RadioRow } from '../ui/Inputs'
 import { SheetModal } from '../ui/Feedback'
@@ -89,7 +89,7 @@ export function AddressFormSheet({ visible, address, onClose }: { visible: boole
         <FormInput control={control} name="area" label="Area and city" required placeholder="Banjara Hills, Hyderabad" />
         <Div className=" grid-cols-2 gap-3">
           <FormInput control={control} name="pincode" label="PIN code" required inputMode="numeric" maxLength={6} placeholder="500034" />
-          <FormInput control={control} name="phone" label="Mobile" required inputMode="numeric" placeholder="98490 42187" />
+          <FormInput control={control} name="phone" mobile label="Mobile" required inputMode="numeric" placeholder="98490 42187" />
         </Div>
       </Div>
     </SheetModal>
@@ -176,15 +176,17 @@ export function PatientPickerSheet({
   selectedId,
   onSelect,
   onClose,
+  title = 'Who is this consultation for?',
 }: {
   visible: boolean
   members: FamilyMember[]
   selectedId: string
   onSelect: (id: string) => void
   onClose: () => void
+  title?: string
 }) {
   return (
-    <SheetModal visible={visible} onClose={onClose} title="Who is this consultation for?">
+    <SheetModal visible={visible} onClose={onClose} title={title}>
       <Div className="gap-2 pb-2">
         {members.map((m) => (
           <RadioRow
@@ -200,5 +202,27 @@ export function PatientPickerSheet({
         ))}
       </Div>
     </SheetModal>
+  )
+}
+
+/**
+ * Live: who a lab test or medicine order is for. Shows the chosen family member (the account
+ * holder until changed) and opens the picker; hidden when there's no one else on the account.
+ */
+export function MemberChoice({ members, selectedId, onSelect, label, title }: { members: FamilyMember[]; selectedId: string; onSelect: (id: string) => void; label: string; title: string }) {
+  const [open, setOpen] = React.useState(false)
+  if (members.length < 2) return null
+  const chosen = members.find((m) => m.id === selectedId) ?? members.find((m) => m.primary) ?? members[0]
+  return (
+    <>
+      <Btn onPress={() => setOpen(true)} className="tap flex-row w-full items-center gap-3 rounded-tile bg-white p-3.5 text-left ring-1 ring-inset ring-ink-100" accessibilityLabel={`${label}: ${patientLabel(chosen)}. Change`}>
+        <Span className="min-w-0 flex-1">
+          <Span className="block text-caption text-ink-400">{label}</Span>
+          <Span className="block text-body-lg font-semibold text-ink-900">{chosen.primary ? `${chosen.name} (Self)` : patientLabel(chosen)}</Span>
+        </Span>
+        <Span className="text-body-sm font-semibold text-brand-600">Change</Span>
+      </Btn>
+      <PatientPickerSheet visible={open} members={members} selectedId={chosen.id} onSelect={onSelect} onClose={() => setOpen(false)} title={title} />
+    </>
   )
 }

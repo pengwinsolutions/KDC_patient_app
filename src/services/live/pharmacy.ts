@@ -122,17 +122,19 @@ export interface ApiPharmacyOrder {
   paymentStatus: string
   paidVia: string | null
   paymentRequired: boolean
+  holdExpiresAt?: string | null
   deliverySlot: string
   address: ApiAddressSnapshot | null
   rxRequired: boolean
   rxVerified: boolean
-  rider: { name: string; mobile: string } | null
+  /** A KDC+ fleet agent (kind 'kdc_agent'): no mobile, their agent code instead. */
+  rider: { name: string; mobile: string | null; kind?: 'kdc_agent'; agentCode?: string } | null
   placedAt: string
   deliveredAt: string | null
   cancellation: { reason?: string | null; at?: string | null; refundAmount?: number | string | null } | null
   lines: { medicineCode: string; name: string; qty: number; unitPrice: number | string }[]
   itemCount: number
-  pharmacy: { name: string } | string | null
+  pharmacy: { name: string; code?: string; locality?: string | null } | string | null
   history?: { from: string | null; to: string; at: string }[]
   /** Only while out for delivery, only to the patient, not once locked. */
   deliveryOtp?: string | null
@@ -181,6 +183,7 @@ export function toPharmacyOrder(o: ApiPharmacyOrder): PharmacyOrder {
   }
   if (!stageTimes[0]) stageTimes[0] = when(o.placedAt)
   const pharmacy = typeof o.pharmacy === 'string' ? o.pharmacy : o.pharmacy?.name
+  const locality = typeof o.pharmacy === 'object' ? o.pharmacy?.locality ?? undefined : undefined
   return {
     id: o.code,
     kind: 'pharmacy',
@@ -198,19 +201,26 @@ export function toPharmacyOrder(o: ApiPharmacyOrder): PharmacyOrder {
     amount: num(o.bill.total),
     address: addressLine(o.address),
     partner: pharmacy ?? 'a KDC+ partner pharmacy',
-    rider: o.rider ?? { name: '', mobile: '' },
+    rider: o.rider ? { name: o.rider.name, mobile: o.rider.mobile ?? null, agentCode: o.rider.agentCode ?? null } : { name: '', mobile: '' },
     fixedStage: PHARMACY_STEP[o.status] ?? 0,
     stageTimes,
     payment: o.paymentMethod === 'cod' ? 'Cash on delivery' : o.paidVia ?? 'Online',
     statusLabel: o.stage,
     cancelled,
     rxRequired: o.rxRequired,
+    rxVerified: o.rxVerified,
     paymentRequired: o.paymentRequired,
+    holdExpiresAt: o.paymentRequired ? (o.holdExpiresAt ?? null) : null,
     status: o.status,
     deliveryOtp: o.status === 'out_for_delivery' ? (o.deliveryOtp ?? null) : null,
     deliveryCodeLocked: o.status === 'out_for_delivery' && Boolean(o.deliveryCodeLocked),
     ...(o.deliveryAttempts ? { deliveryAttempts: o.deliveryAttempts.map((a) => ({ ...a })) } : {}),
-    ...(o.cancellation ? { cancelReason: o.cancellation.reason ?? undefined, refundAmount: num(o.cancellation.refundAmount ?? 0) } : {}),
+    ...(o.cancellation
+      ? { cancelReason: o.cancellation.reason ?? undefined, refundAmount: num(o.cancellation.refundAmount ?? 0), ...(o.cancellation.at ? { cancelledAt: when(o.cancellation.at) } : {}) }
+      : {}),
+    bill: { subtotal: num(o.bill.subtotal), memberSaving: num(o.bill.memberSaving), deliveryFee: num(o.bill.deliveryFee), total: num(o.bill.total) },
+    partnerAssigned: Boolean(pharmacy),
+    ...(locality ? { partnerLocality: locality } : {}),
   }
 }
 
@@ -224,4 +234,41 @@ export async function loadPharmacyOrder(code: string): Promise<PharmacyOrder> {
   const o = await api.get<ApiPharmacyOrder>(`patient/pharmacy/orders/${encodeURIComponent(code)}`)
   rememberDelivered([o])
   return toPharmacyOrder(o)
+}
+
+/**
+ * The patient cancels an order before the pharmacy packs it (waiting for payment, placed,
+ * confirmed). The server releases the stock, refunds anything paid online in full and tells the
+ * pharmacy; once packed it answers 409 (a ServiceError 'conflict' with its message).
+ */
+export async function cancelPharmacyOrder(code: string, reason?: string): Promise<PharmacyOrder> {
+  const why = reason?.trim()
+  const o = await api.post<ApiPharmacyOrder>(`patient/pharmacy/orders/${encodeURIComponent(code)}/cancel`, why && why.length >= 3 ? { reason: why.slice(0, 255) } : {})
+  return toPharmacyOrder(o)
+}
+
+/* ------------------------------------------------------------------- Quote */
+
+interface ApiQuote {
+  lines: { medicineCode: string; name: string | null; qty: number; unitPrice: number | string | null; lineTotal: number | string | null; rxRequired: boolean; available: boolean; problem: string | null }[]
+  bill: { subtotal: number | string; memberSaving: number | string; deliveryFee: number | string; total: number | string }
+  rxRequired: boolean
+  freeDeliveryAbove: number | string
+}
+
+/** The cart as the server prices it (POST patient/pharmacy/orders/quote): exactly what placing it would charge. */
+export interface CartQuote {
+  bill: { subtotal: number; memberSaving: number; deliveryFee: number; total: number }
+  /** Lines the server can't sell as asked (left out of the bill), with why ("Only 2 left in stock"). */
+  flagged: { medicineId: string; name: string; problem: string }[]
+  freeDeliveryAbove: number
+}
+
+export async function quotePharmacyCart(lines: { medicineId: string; qty: number }[]): Promise<CartQuote> {
+  const q = await api.post<ApiQuote>('patient/pharmacy/orders/quote', { lines: lines.map((l) => ({ medicineCode: l.medicineId, qty: l.qty })) })
+  return {
+    bill: { subtotal: num(q.bill.subtotal), memberSaving: num(q.bill.memberSaving), deliveryFee: num(q.bill.deliveryFee), total: num(q.bill.total) },
+    flagged: q.lines.filter((l) => !l.available).map((l) => ({ medicineId: l.medicineCode, name: l.name ?? l.medicineCode, problem: l.problem ?? 'Not available' })),
+    freeDeliveryAbove: num(q.freeDeliveryAbove),
+  }
 }

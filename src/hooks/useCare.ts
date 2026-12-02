@@ -3,6 +3,8 @@
  * waiting room, prescriptions). Each hook is idle in demo builds, which keep their
  * bundled data.
  */
+import React from 'react'
+import { AppState } from 'react-native'
 import { useQuery } from '@tanstack/react-query'
 import type { ConsultMode } from '../types'
 import { LIVE } from '../services/config'
@@ -10,6 +12,8 @@ import { MOCK_TODAY, toIso, type CalendarDate } from '../domain/schedule'
 import * as doctors from '../services/live/doctors'
 import { getSession } from '../services/live/consultations'
 import { loadPrescription, useRxDocs } from '../services/live/prescriptions'
+import { priceAppointment } from '../services/live/appointments'
+import { selfMemberId } from '../services/live/me'
 
 /** Loads a doctor's full profile (about, qualifications, clinic) into the catalogue. */
 export const useDoctorDetail = (code: string) =>
@@ -60,18 +64,56 @@ export const useEarliestSlots = (code: string, mode: ConsultMode) =>
     },
   })
 
-/** The waiting room's view of the consultation, refreshed every few seconds. */
-export const useConsultationSession = (code: string | undefined) =>
-  useQuery({
+/** Whether the app is in the foreground (polling pauses in the background). */
+function useForeground(): boolean {
+  const [active, setActive] = React.useState(() => AppState.currentState === 'active' || AppState.currentState == null)
+  React.useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => setActive(state === 'active'))
+    return () => sub.remove()
+  }, [])
+  return active
+}
+
+/**
+ * The waiting room's view of the consultation, refreshed every 5 s while the app is in the
+ * foreground (and at once on coming back); it stops once the appointment is completed,
+ * cancelled or missed.
+ */
+export function useConsultationSession(code: string | undefined) {
+  const foreground = useForeground()
+  return useQuery({
     queryKey: ['consultation', code],
     queryFn: () => getSession(code!),
-    enabled: LIVE && Boolean(code),
-    refetchInterval: 5000,
+    enabled: LIVE && Boolean(code) && foreground,
+    refetchInterval: (q) => (['completed', 'cancelled', 'no_show'].includes(q.state.data?.appointmentStatus ?? '') ? false : 5000),
   })
+}
 
 /** A prescription document; fetched when it wasn't in the list (e.g. just issued). */
 export function usePrescriptionDoc(code: string | undefined) {
+  return usePrescriptionDocState(code).doc
+}
+
+/** The same, with `loading` while the first fetch of a prescription not loaded yet is running. */
+export function usePrescriptionDocState(code: string | undefined) {
   const cached = useRxDocs((s) => (code ? s.docs[code] : undefined))
-  useQuery({ queryKey: ['prescription', code], queryFn: () => loadPrescription(code!), enabled: LIVE && Boolean(code) && !cached })
-  return cached
+  const q = useQuery({ queryKey: ['prescription', code], queryFn: () => loadPrescription(code!), enabled: LIVE && Boolean(code) && !cached })
+  return { doc: cached, loading: !cached && q.isFetching && q.isPending }
+}
+
+/**
+ * The server's price for the booking being made (free follow-up, KDC+ Plus rate, platform fee),
+ * so the summary and payment screens show exactly what will be charged. Null while loading, in
+ * demo builds, or if it can't be fetched (the screens then fall back to their local estimate).
+ */
+export function useConsultPrice(doctorCode: string, patientId: string, mode: ConsultMode, date: CalendarDate, time: string | null | undefined) {
+  const memberId = Number(patientId || selfMemberId || 0)
+  const q = useQuery({
+    queryKey: ['consult-price', doctorCode, memberId, mode, toIso(date), time],
+    queryFn: () => priceAppointment({ doctorCode, memberId, mode, date, time: time! }),
+    enabled: LIVE && Boolean(doctorCode) && Boolean(time) && memberId > 0,
+    staleTime: 30_000,
+    retry: 1,
+  })
+  return q.data ?? null
 }

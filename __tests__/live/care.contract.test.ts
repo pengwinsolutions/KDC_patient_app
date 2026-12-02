@@ -1,6 +1,6 @@
 /// <reference types="node" />
 /**
- * Live care: the doctor directory, booking (hold, pay through the Razorpay stand-in), the
+ * Live care: the doctor directory, booking (hold, pay through the Cashfree stand-in), the
  * appointments tab (reschedule, cancel with the server's quote), the waiting room, feedback and
  * prescriptions, through the app's own stores and live services. See test-support/live.ts.
  */
@@ -47,7 +47,7 @@ liveSuite('the patient app on the live backend: care', () => {
     return slots.filter((s) => s.available)[skip].time
   }
 
-  /** Holds the slot through the app's checkout contract, then pays it as Razorpay Checkout would. */
+  /** Holds the slot through the app's checkout contract, then pays it as Cashfree checkout would. */
   async function bookAndPay(date: ReturnType<typeof day>, time: string) {
     useBooking.getState().selectDoctor(arjun.code)
     useBooking.getState().setMode('video')
@@ -57,9 +57,9 @@ liveSuite('the patient app on the live backend: care', () => {
     expect(hold).toMatchObject({ online: true, screen: 'booking-success', sync: ['appointments'] })
     expect(hold.amount).toBe(549)
     const pay = await api.post<{ code: string; checkout: { orderId: string; amount: number } }>('patient/payments', { purposeCode: hold.purposeCode })
-    expect(pay.checkout.amount).toBe(54900)
-    const cb = await (await fetch(`${data.rzpControl}/pay`, { method: 'POST', body: JSON.stringify({ orderId: pay.checkout.orderId }) })).json()
-    await api.post(`patient/payments/${pay.code}/verify`, cb)
+    expect(pay.checkout.amount).toBe(549) // rupees
+    await fetch(`${data.cashfreeControl}/pay`, { method: 'POST', body: JSON.stringify({ orderId: pay.checkout.orderId }) })
+    await api.post(`patient/payments/${pay.code}/verify`, { orderId: pay.checkout.orderId })
     await syncOne('appointments')
     return hold.purposeCode
   }

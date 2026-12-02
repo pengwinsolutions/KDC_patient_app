@@ -108,7 +108,8 @@ liveSuite('the patient app on the live backend: pharmacy, diagnostics, reports',
     expect(labs.length).toBe(data.labs.length)
     expect(labs.every((l) => (l.testPrices?.[t.id] ?? 0) > 0)).toBe(true)
     const tomorrow = schedule.fromIso(new Date(Date.now() + 5.5 * 3600e3 + 86400e3).toISOString())
-    const slots = await dx.loadLabSlots(schedule.toIso(tomorrow))
+    // The lab's own windows (its capacity, cut-off and blackouts), as the slot screen asks for them.
+    const slots = await dx.loadLabSlots(schedule.toIso(tomorrow), data.labs[0].code)
     const groups = dx.slotGroups(slots, null)
     expect(groups.map((g) => g.period)).toEqual(['Morning', 'Afternoon'])
     const free = groups.flatMap((g) => g.slots).find((x) => x.state === 'free')!
@@ -185,10 +186,10 @@ liveSuite('the patient app on the live backend: pharmacy, diagnostics, reports',
     const hold = await flows.holdDiagnostic({ kind: 'diagnostic', amount: 0, title: 'Lab', subtitle: '', testId: test.id, labId: data.labs[1].code, method: 'Lab Visit', date: slot.date, time: slot.time, address: '', bill, testName: test.name }, true)
     expect(hold.online).toBe(true)
     visitBooking = hold.purposeCode
-    // Paid through the Razorpay stand-in (checkout itself is fork D's flow).
+    // Paid through the Cashfree stand-in (checkout itself is fork D's flow).
     const started = await api.post<{ code: string; checkout: { orderId: string } }>('patient/payments', { purposeCode: visitBooking })
-    const cb = await (await fetch(`${data.rzpControl}/pay`, { method: 'POST', body: JSON.stringify({ orderId: started.checkout.orderId }) })).json()
-    await api.post(`patient/payments/${started.code}/verify`, cb)
+    await fetch(`${data.cashfreeControl}/pay`, { method: 'POST', body: JSON.stringify({ orderId: started.checkout.orderId }) })
+    await api.post(`patient/payments/${started.code}/verify`, { orderId: started.checkout.orderId })
 
     for (let i = 0; i < 2; i++) expect([200, 201]).toContain((await admin('POST', `admin/lab-bookings/${visitBooking}/advance`, T, {})).status)
     const booking = await dx.loadLabBooking(visitBooking)

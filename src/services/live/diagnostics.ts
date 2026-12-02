@@ -9,6 +9,7 @@ import type { TestFilter, TestQuery } from '../../domain/catalogue'
 import { collectionWindow, formatShortYear, from24h, fromIso, type CalendarDate, type Period, type SlotView } from '../../domain/schedule'
 import { SCENE } from '../../mock-data/media'
 import { mergeCatalog, useCatalog } from '../../store/catalog'
+import { ServiceError } from '../errors'
 import { api, qs } from './http'
 import { atToDay, atToTime, num } from './map'
 import { addressLine, type ApiAddressSnapshot } from './pharmacy'
@@ -120,13 +121,32 @@ interface ApiLab {
   reportHours: number
 }
 
-/** Labs that price every one of `testCodes`; each lab's price for a single test is remembered on it. */
-export async function loadLabsFor(testCodes: string[]): Promise<Lab[]> {
-  const rows = await api.pub<ApiLab[]>(`public/labs${qs({ tests: testCodes.join(','), sort: 'price' })}`)
+/**
+ * Labs that price every one of `testCodes`; each lab's price for a single test is remembered on it.
+ * With the collection address's `pincode`, also which of them collect at home there (the server's
+ * service areas: `method=home_collection&pincode=`), kept per pincode on `homeAt`, so the lab list
+ * and the collection-method screen don't offer a home collection the booking would refuse.
+ */
+export async function loadLabsFor(testCodes: string[], pincode?: string, city?: string): Promise<Lab[]> {
+  const tests = testCodes.join(',')
+  const cityKey = city?.trim().toLowerCase()
+  const [rows, serving, local] = await Promise.all([
+    api.pub<ApiLab[]>(`public/labs${qs({ tests, sort: 'price' })}`),
+    pincode
+      ? api
+          .pub<ApiLab[]>(`public/labs${qs({ tests, sort: 'price', method: 'home_collection', pincode })}`)
+          // 422: a test needs a lab visit, so nobody collects these at home.
+          .catch((e) => (e instanceof ServiceError && e.code === 'invalid' ? [] : Promise.reject(e)))
+      : Promise.resolve(null),
+    // Which of them are in the patient's city (the rest are offered apart, as lab visits elsewhere).
+    cityKey ? api.pub<ApiLab[]>(`public/labs${qs({ tests, sort: 'price', city: city!.trim() })}`).catch(() => null) : Promise.resolve(null),
+  ])
   const known = useCatalog.getState().labs
   const list = rows.map((l, i): Lab => {
     const had = known.find((k) => k.id === l.code)
     const testPrices = { ...had?.testPrices, ...(testCodes.length === 1 ? { [testCodes[0]]: num(l.price) } : {}) }
+    const homeAt = serving && pincode ? { ...had?.homeAt, [pincode]: serving.some((x) => x.code === l.code) } : had?.homeAt
+    const inCity = local && cityKey ? { ...had?.inCity, [cityKey]: local.some((x) => x.code === l.code) } : had?.inCity
     return {
       id: l.code,
       name: l.name,
@@ -141,6 +161,8 @@ export async function loadLabsFor(testCodes: string[]): Promise<Lab[]> {
       locality: l.locality,
       testPrices,
       reportHours: l.reportHours,
+      ...(homeAt ? { homeAt } : {}),
+      ...(inCity ? { inCity } : {}),
     }
   })
   mergeCatalog('labs', list)
@@ -162,8 +184,15 @@ export interface LabSlotGroup {
   slots: SlotView[]
 }
 
-export async function loadLabSlots(isoDate: string): Promise<ApiLabSlot[]> {
-  return api.pub<ApiLabSlot[]>(`public/lab-slots${qs({ date: isoDate })}`)
+/**
+ * The day's collection windows. With `labCode`, that lab's own: a window it has filled, closed
+ * (blackout) or passed the cut-off for is unavailable, so the patient can't pick a slot the
+ * booking would then refuse. Without one, the generic windows.
+ */
+export async function loadLabSlots(isoDate: string, labCode?: string): Promise<ApiLabSlot[]> {
+  if (!labCode) return api.pub<ApiLabSlot[]>(`public/lab-slots${qs({ date: isoDate })}`)
+  const r = await api.pub<{ windows: ApiLabSlot[] }>(`public/lab-slots${qs({ date: isoDate, labCode })}`)
+  return r.windows
 }
 
 /** The server's slots in the app's groups (times as "6:30 AM"). */
@@ -194,8 +223,11 @@ export interface ApiLabBooking {
   paymentType: 'online' | 'cash'
   paymentStatus: string
   paymentRequired: boolean
+  holdExpiresAt?: string | null
   technician: { name: string; id: string | number } | null
   collectionCode: string | null
+  /** Too many wrong codes at the door: operations issues a new one. */
+  codeLocked?: boolean
   canCancel: boolean
   cancellation: { reason?: string | null; at?: string | null } | null
   createdAt: string
@@ -254,8 +286,10 @@ export function toDiagnosticOrder(b: ApiLabBooking): DiagnosticOrder {
     statusLabel: b.stage,
     canCancel: b.canCancel,
     collectionCode: b.collectionCode ?? undefined,
+    codeLocked: b.codeLocked ? true : undefined,
     reportCodes: b.people.map((p) => p.report?.code).filter((c): c is string => Boolean(c)),
     paymentRequired: b.paymentRequired,
+    holdExpiresAt: b.paymentRequired ? (b.holdExpiresAt ?? null) : null,
     paymentType: b.paymentType,
   }
 }

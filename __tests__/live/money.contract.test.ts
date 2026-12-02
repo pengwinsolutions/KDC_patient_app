@@ -1,6 +1,6 @@
 /// <reference types="node" />
 /**
- * Live money: KDC+ Plus plans and buying a membership, Razorpay Checkout (simulated with the
+ * Live money: KDC+ Plus plans and buying a membership, Cashfree checkout (simulated with the
  * stand-in: test-support/live.ts), a cancelled Checkout and its retry, payment history and summary,
  * saved UPI ids, ending the membership; a consultation and a pharmacy order through the same checkout.
  */
@@ -59,7 +59,7 @@ liveSuite('the patient app on the live backend: payments and membership', () => 
     expect(useCheckout.getState().inflight?.hold).toMatchObject({ amount: 1002, online: true })
     const held = useCheckout.getState().inflight!.hold.purposeCode
     expect(membershipRows()).toBe(1)
-    expect(open).toHaveBeenCalledWith(expect.objectContaining({ key: 'rzp_test_KDCSTUB0000001', amount: 100200, currency: 'INR' }))
+    expect(open).toHaveBeenCalledWith(expect.objectContaining({ orderID: expect.any(String), payment_session_id: expect.any(String), environment: 'SANDBOX' }))
 
     simulateCheckout()
     const second = await runPayment()

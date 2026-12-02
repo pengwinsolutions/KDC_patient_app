@@ -49,9 +49,9 @@ export const useMedicineDetail = (code: string | undefined) =>
 export const useTestDetail = (code: string | null | undefined) =>
   useQuery({ queryKey: ['lab-test', code], queryFn: () => loadTest(code!), enabled: LIVE && Boolean(code) })
 
-/** Live: the labs that offer a test, with their price for it. */
-export const useLabsFor = (testCode: string | null | undefined) =>
-  useQuery({ queryKey: ['labs', testCode], queryFn: () => loadLabsFor([testCode!]), enabled: LIVE && Boolean(testCode) })
+/** Live: the labs that offer a test, with their price for it (and, with a pincode, whether each collects at home there). */
+export const useLabsFor = (testCode: string | null | undefined, pincode?: string, city?: string) =>
+  useQuery({ queryKey: ['labs', testCode, pincode ?? '', city ?? ''], queryFn: () => loadLabsFor([testCode!], pincode || undefined, city || undefined), enabled: LIVE && Boolean(testCode) })
 
 /** Live: collection slots on a day ("2026-11-17"). */
 export const useLabSlots = (isoDate: string, enabled = true) =>

@@ -39,16 +39,21 @@ function cartPrescriptions(): { prescriptionCodes?: string[]; prescriptionFileId
   return upload?.fileId ? { prescriptionFileIds: [upload.fileId] } : {}
 }
 
-export async function holdPharmacy(intent: Extract<PaymentIntent, { kind: 'pharmacy' }>, online: boolean): Promise<Hold> {
+/**
+ * `idempotencyKey` (one per purchase attempt, flows-payment.ts) makes a retry after a timeout return
+ * the first order instead of placing a second one.
+ */
+export async function holdPharmacy(intent: Extract<PaymentIntent, { kind: 'pharmacy' }>, online: boolean, idempotencyKey?: string): Promise<Hold> {
   const addressId = selectedAddressId()
-  const order = await api
-    .post<ApiPharmacyOrder>('patient/pharmacy/orders', {
-      lines: intent.lines.map((l) => ({ medicineCode: l.medicineId, qty: l.qty })),
-      addressId,
-      slot: intent.slot,
-      paymentMethod: online ? 'online' : 'cod',
-      ...cartPrescriptions(),
-    })
+  const body = {
+    lines: intent.lines.map((l) => ({ medicineCode: l.medicineId, qty: l.qty })),
+    addressId,
+    slot: intent.slot,
+    paymentMethod: online ? 'online' : 'cod',
+    ...cartPrescriptions(),
+    ...(intent.memberId ? { memberId: Number(intent.memberId) } : {}),
+  }
+  const order = await (idempotencyKey ? api.post<ApiPharmacyOrder>('patient/pharmacy/orders', body, idempotencyKey) : api.post<ApiPharmacyOrder>('patient/pharmacy/orders', body))
     .catch((e: unknown) => {
       // 422 pincode_not_serviceable: nothing was held and the cart stays; checkout marks this address.
       if (isNotServiceable(e)) {
@@ -69,9 +74,10 @@ export async function holdPharmacy(intent: Extract<PaymentIntent, { kind: 'pharm
   }
 }
 
-export async function holdDiagnostic(intent: Extract<PaymentIntent, { kind: 'diagnostic' }>, online: boolean): Promise<Hold> {
+/** `idempotencyKey`: as for holdPharmacy, a retry returns the first booking instead of holding a second slot. */
+export async function holdDiagnostic(intent: Extract<PaymentIntent, { kind: 'diagnostic' }>, online: boolean, idempotencyKey?: string): Promise<Hold> {
   const home = intent.method === 'Home Collection'
-  const booking = await api.post<ApiLabBooking>('patient/diagnostics/bookings', {
+  const body = {
     testCodes: [intent.testId],
     labCode: intent.labId,
     method: home ? 'home_collection' : 'lab_visit',
@@ -79,7 +85,9 @@ export async function holdDiagnostic(intent: Extract<PaymentIntent, { kind: 'dia
     window: to24h(intent.time),
     ...(home ? { addressId: selectedAddressId() } : {}),
     paymentType: online ? 'online' : 'cash',
-  })
+    ...(intent.memberId ? { memberIds: [Number(intent.memberId)] } : {}),
+  }
+  const booking = await (idempotencyKey ? api.post<ApiLabBooking>('patient/diagnostics/bookings', body, idempotencyKey) : api.post<ApiLabBooking>('patient/diagnostics/bookings', body))
   const mapped = toDiagnosticOrder(booking)
   useOrders.getState().upsertDiagnostic(mapped)
   return {

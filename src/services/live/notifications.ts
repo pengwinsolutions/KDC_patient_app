@@ -58,6 +58,7 @@ export const deleteNotification = (id: string) => api.del(`me/notifications/${id
 /** Where a notification's action leads: the screen and its params. */
 export function notificationRoute(n: NotificationItem): { screen: string; params: Record<string, unknown> } | null {
   const code = n.target?.code
+  if (n.target?.type === 'support_ticket') return code ? { screen: 'support-ticket', params: { id: code } } : { screen: 'support-tickets', params: {} }
   if (!code) return null
   switch (n.target?.type) {
     case 'appointment':
@@ -77,8 +78,6 @@ export function notificationRoute(n: NotificationItem): { screen: string; params
       return { screen: 'payments', params: {} }
     case 'membership':
       return { screen: 'membership-manage', params: {} }
-    case 'support_ticket':
-      return { screen: 'help', params: {} }
     default:
       return null
   }

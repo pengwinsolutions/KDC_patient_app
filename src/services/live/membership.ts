@@ -99,11 +99,14 @@ export async function endMembership() {
   await loadMembership()
 }
 
-/** Buys `planCode`: reuses a hold for the same plan still waiting for payment, else a new hold. */
-export async function buyHold(planCode: string): Promise<{ code: string; total: number }> {
+/**
+ * Buys `planCode`: reuses a hold for the same plan still waiting for payment, else a new hold.
+ * `idempotencyKey` (one per purchase attempt) makes a retried POST return the first hold.
+ */
+export async function buyHold(planCode: string, idempotencyKey?: string): Promise<{ code: string; total: number }> {
   const current = await api.get<MembershipView>('patient/membership')
   const pending = current.pendingPayment
   if (pending?.code && pending.plan?.code === planCode) return { code: pending.code, total: num(pending.total) }
-  const held = await api.post<MembershipView>('patient/membership', { planCode })
+  const held = await (idempotencyKey ? api.post<MembershipView>('patient/membership', { planCode }, idempotencyKey) : api.post<MembershipView>('patient/membership', { planCode }))
   return { code: held.code!, total: num(held.total) }
 }

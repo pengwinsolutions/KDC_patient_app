@@ -1,12 +1,12 @@
 /**
  * Payments on the backend: history (GET /patient/payments), the spend summary, saved methods
- * (UPI ids added here; cards are saved by Razorpay Checkout), and invoices.
+ * (UPI ids added here; cards are saved by Cashfree checkout), and invoices.
  */
 import type { PaymentMethod, PaymentRecord } from '../../types'
 import { usePayments, type SpendSummary } from '../../store/payments'
 import { showToast } from '../../store/toast'
 import { errorMessage } from '../errors'
-import { api } from './http'
+import { api, qs } from './http'
 import { atToDay, num } from './map'
 
 interface RecordView {
@@ -97,3 +97,9 @@ export async function removeMethod(id: string) {
 }
 
 export const loadInvoices = () => api.get<InvoiceRow[]>('patient/invoices')
+
+/** The invoice number for one purchase (appointment, order or booking code); the server issues a due cash invoice on the way. Null when there's none yet. */
+export async function invoiceNumberFor(ref: string): Promise<string | null> {
+  const rows = await api.get<InvoiceRow[]>(`patient/invoices${qs({ ref })}`)
+  return rows[0]?.number ?? null // newest first
+}

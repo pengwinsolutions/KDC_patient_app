@@ -1,24 +1,26 @@
 /**
  * Paying for a purchase the server is holding: POST /patient/payments creates (or returns) its
- * Razorpay order, Razorpay Checkout takes the payment in its own native screen (UPI, cards, net
- * banking, wallets; card details never touch KDC+), and POST /patient/payments/:code/verify has the
- * server check the signature and ask Razorpay. Only the server's answer marks it paid.
+ * Cashfree order and payment session, Cashfree checkout takes the payment in its own screen (UPI,
+ * cards, net banking, wallets; card details never touch KDC+), and POST /patient/payments/:code/verify
+ * has the server ask Cashfree for the order's payments. Only the server's answer marks it paid.
  */
-import { Platform } from 'react-native'
-import RazorpayCheckout from 'react-native-razorpay'
+import { CFEnvironment, CFSession } from 'cashfree-pg-api-contract'
+import { CFPaymentGatewayService } from 'react-native-cashfree-pg-sdk'
 import { ServiceError } from '../errors'
 import { api, request } from './http'
 
 interface CheckoutFields {
-  keyId: string
+  provider: 'cashfree' | string
+  environment: 'sandbox' | 'production' | string
+  /** The Cashfree order_id (the payment code). */
   orderId: string
+  /** What the Cashfree SDK opens. */
+  paymentSessionId: string
+  /** Rupees. */
   amount: number
   currency: string
   name: string
   description: string
-  customerId?: string
-  prefill?: { name?: string | null; contact?: string | null; email?: string | null }
-  notes?: Record<string, string>
 }
 
 interface PaymentView {
@@ -28,7 +30,8 @@ interface PaymentView {
   /** After payment: fulfilled (the purchase went through) or refunded (it couldn't, e.g. the slot was taken). */
   fulfilment?: 'pending' | 'fulfilled' | 'refunded' | null
   failureReason: string | null
-  checkout?: CheckoutFields
+  /** Null when there is nothing to open (already paid, etc.). */
+  checkout?: CheckoutFields | null
 }
 
 export type PayResult =
@@ -37,27 +40,35 @@ export type PayResult =
   | { status: 'failed'; reason: string }
   /** Paid, but the purchase couldn't be completed, so the server refunded it. */
   | { status: 'refunded'; reason: string }
-  /** Razorpay hasn't said yet (e.g. a UPI collect request not approved): the server keeps checking. */
+  /** Cashfree hasn't said yet (e.g. a UPI collect request not approved): the server keeps checking. */
   | { status: 'pending' }
 
-const BRAND = '#0068C8'
 const POLLS = 6
 const POLL_MS = 2000
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 
+/** A Cashfree checkout error: the SDK's CFErrorResponse, or a plain object with the same fields. */
+type SdkError = { getCode?: () => string; getMessage?: () => string; code?: unknown; message?: unknown }
+
+const errCode = (e: unknown) => {
+  const err = e as SdkError | null
+  return String((typeof err?.getCode === 'function' ? err.getCode() : err?.code) ?? '')
+}
+const errMessage = (e: unknown) => {
+  const err = e as SdkError | null
+  return String((typeof err?.getMessage === 'function' ? err.getMessage() : err?.message) ?? '')
+}
+
 /**
- * Razorpay's SDK codes differ by platform: "closed by the patient" is 0 on Android and 2 on iOS,
- * and a network error is the other way round. Reading both as "cancelled" told people whose
- * connection dropped mid-payment that they had cancelled it.
+ * What a Cashfree checkout error means. The patient closing checkout (`action_cancelled`,
+ * `user_dropped`…) is a cancel; a lost connection or a timeout is not, so people whose connection
+ * dropped mid-payment aren't told they cancelled it. Anything else is a failed payment.
  */
-export function sdkOutcome(e: unknown, os: string = Platform.OS): 'cancelled' | 'network' | 'error' {
-  const err = e as { code?: number | string; description?: string; error?: { reason?: string } }
-  const codes = os === 'ios' ? { cancelled: 2, network: 0 } : { cancelled: 0, network: 2 }
-  const text = `${err?.description ?? ''} ${err?.error?.reason ?? ''}`.toLowerCase()
-  if (text.includes('cancel')) return 'cancelled'
-  const code = err?.code === undefined || err?.code === '' ? NaN : Number(err.code)
-  if (code === codes.cancelled) return 'cancelled'
-  if (code === codes.network) return 'network'
+export function sdkOutcome(e: unknown): 'cancelled' | 'network' | 'error' {
+  const text = `${errCode(e)} ${errMessage(e)}`.toLowerCase()
+  if (text.includes('cancel') || text.includes('user_dropped') || text.includes('dropped by user')) return 'cancelled'
+  if (/network|internet|timed? ?out|connection|offline/.test(text)) return 'network'
+  if (text.includes('dropped') || text.includes('closed') || text.includes('back_pressed')) return 'cancelled'
   return 'error'
 }
 
@@ -66,18 +77,28 @@ export const REFUNDED = 'We couldn’t complete this purchase, so the full amoun
 export const LAPSED = 'The hold on this purchase expired before the payment, so nothing was charged. Please choose again.'
 
 function sdkReason(e: unknown): string {
-  const err = e as { description?: string; error?: { description?: string } }
-  const raw = err?.error?.description ?? err?.description
-  // The SDK sometimes returns a JSON string as the description.
-  if (raw && raw.trim().startsWith('{')) {
+  return errMessage(e).trim() || 'The payment didn’t go through.'
+}
+
+/**
+ * Opens Cashfree checkout for `c` and settles when it returns: with the order id on onVerify
+ * (checkout finished, which doesn't mean paid), or rejects with the error on onError (failed or
+ * closed). The callback is registered only for this checkout and always removed afterwards.
+ */
+function openCheckout(c: CheckoutFields): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
+    CFPaymentGatewayService.removeCallback()
+    CFPaymentGatewayService.setCallback({
+      onVerify: (orderId: string) => resolve(orderId || c.orderId),
+      onError: (error: unknown) => reject(error),
+    })
     try {
-      const parsed = JSON.parse(raw) as { error?: { description?: string } }
-      if (parsed.error?.description) return parsed.error.description
-    } catch {
-      /* fall through */
+      const env = c.environment === 'production' ? CFEnvironment.PRODUCTION : CFEnvironment.SANDBOX
+      CFPaymentGatewayService.doWebPayment(new CFSession(c.paymentSessionId, c.orderId, env))
+    } catch (e) {
+      reject({ code: 'checkout_failed', message: (e as Error)?.message || 'Couldn’t open the payment screen.' })
     }
-  }
-  return raw || 'The payment didn’t go through.'
+  }).finally(() => CFPaymentGatewayService.removeCallback())
 }
 
 async function poll(code: string): Promise<PayResult> {
@@ -107,7 +128,7 @@ export async function paidLater(purposeCode: string, idempotencyKey: string): Pr
 }
 
 /**
- * Pays the held purchase `purposeCode` through Razorpay Checkout. `idempotencyKey` stays the same
+ * Pays the held purchase `purposeCode` through Cashfree checkout. `idempotencyKey` stays the same
  * across retries of one purchase, so asking again returns the same payment and order.
  */
 export async function payFor(purposeCode: string, idempotencyKey: string): Promise<PayResult> {
@@ -115,20 +136,9 @@ export async function payFor(purposeCode: string, idempotencyKey: string): Promi
   if (payment.status === 'paid') return { status: 'paid' }
   const c = payment.checkout
   if (!c) return poll(payment.code)
-  let result: { razorpay_payment_id: string; razorpay_order_id: string; razorpay_signature: string }
+  let orderId: string
   try {
-    result = await RazorpayCheckout.open({
-      key: c.keyId,
-      order_id: c.orderId,
-      amount: c.amount,
-      currency: c.currency,
-      name: c.name,
-      description: c.description,
-      ...(c.customerId ? { customer_id: c.customerId } : {}),
-      prefill: { name: c.prefill?.name ?? '', contact: c.prefill?.contact ?? '', email: c.prefill?.email ?? '' },
-      notes: c.notes ?? {},
-      theme: { color: BRAND },
-    })
+    orderId = await openCheckout(c)
   } catch (e) {
     const outcome = sdkOutcome(e)
     if (outcome === 'cancelled') {
@@ -145,13 +155,9 @@ export async function payFor(purposeCode: string, idempotencyKey: string): Promi
     return { status: 'failed', reason: outcome === 'network' ? NETWORK_DROPPED : sdkReason(e) }
   }
   try {
-    await api.post(`patient/payments/${payment.code}/verify`, {
-      razorpayOrderId: result.razorpay_order_id,
-      razorpayPaymentId: result.razorpay_payment_id,
-      razorpaySignature: result.razorpay_signature,
-    })
+    await api.post(`patient/payments/${payment.code}/verify`, { orderId })
   } catch (e) {
-    // The signature didn't check out, or the server couldn't reach Razorpay: its own view decides.
+    // The server couldn't confirm it with Cashfree yet: its own view decides.
     if (e instanceof ServiceError && e.code === 'session_ended') throw e
   }
   return poll(payment.code)

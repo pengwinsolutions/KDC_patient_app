@@ -62,10 +62,21 @@ beforeEach(() => {
 describe('auth', () => {
   it('blocks a short mobile number with an inline error', async () => {
     const r = await render(<LoginScreen />)
-    await type(r.root, '00000 00000', '98490')
+    await type(r.root, '10-digit mobile number', '98490')
     await press(r.root, 'Continue')
-    expect(textOf(r.root)).toContain('Enter a 10-digit mobile number')
+    expect(textOf(r.root)).toContain('Enter all 10 digits — 5 entered')
     expect(nav.navigate).not.toHaveBeenCalled()
+  })
+
+  it('keeps only digits, and at most 10 of them', async () => {
+    const r = await render(<LoginScreen />)
+    await type(r.root, '10-digit mobile number', '+91 98490-421879999')
+    const input = r.root.findAllByType(TextInput).find((i) => i.props.placeholder === '10-digit mobile number')!
+    // A pasted +91 is dropped; digits only, 10 at most.
+    expect(input.props.value).toBe('9849042187')
+    const r2 = await render(<LoginScreen />)
+    await type(r2.root, '10-digit mobile number', '098490 4218')
+    expect(r2.root.findAllByType(TextInput).find((i) => i.props.placeholder === '10-digit mobile number')!.props.value).toBe('0984904218')
   })
 
   it('accepts a 10-digit number and moves to OTP', async () => {
@@ -85,7 +96,7 @@ describe('auth', () => {
     await type(r.root, null, '123456')
     await press(r.root, 'Verify')
     expect(useSession.getState().token).toMatch(/^mock-token/)
-    expect(nav.navigate).toHaveBeenCalledWith('profile-setup', { replace: true })
+    expect(nav.resetTo).toHaveBeenCalledWith('profile-setup')
   })
 
   it('requires six digits before verifying', async () => {
@@ -97,19 +108,29 @@ describe('auth', () => {
   it('completes the profile and goes home', async () => {
     useSession.getState().signIn('tok', '9849042187')
     const r = await render(<ProfileSetupScreen />)
-    await press(r.root, 'Complete Profile')
+    // Step by step: about you → health (optional) → review and consent.
+    await press(r.root, 'Continue')
+    expect(textOf(r.root)).toContain('Health and contact')
+    await press(r.root, 'Continue')
+    expect(textOf(r.root)).toContain('Review and consent')
+    await press(r.root, 'Create my account')
     expect(useSession.getState().profileComplete).toBe(true)
     expect(nav.resetTo).toHaveBeenCalledWith('home', 'home')
   })
 
   it('shows inline errors on an invalid profile', async () => {
     const r = await render(<ProfileSetupScreen />)
+    // Each step checks its own fields before moving on.
     await type(r.root, 'As per government ID', 'A')
+    await press(r.root, 'Continue')
+    expect(textOf(r.root)).toContain('Enter the full name')
+    expect(textOf(r.root)).toContain('About you')
+    await type(r.root, 'As per government ID', 'Asha Sharma')
+    await press(r.root, 'Continue')
     await type(r.root, 'you@example.com', 'broken')
-    await press(r.root, 'Complete Profile')
-    const text = textOf(r.root)
-    expect(text).toContain('Enter the full name')
-    expect(text).toContain('Enter a valid email address')
+    await press(r.root, 'Continue')
+    expect(textOf(r.root)).toContain('Enter a valid email address')
+    expect(textOf(r.root)).toContain('Health and contact')
     expect(nav.resetTo).not.toHaveBeenCalled()
   })
 })

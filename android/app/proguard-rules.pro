@@ -9,11 +9,11 @@
 
 # Add any project specific keep options here:
 
-# Razorpay Checkout (react-native-razorpay), per its README.
--keepattributes *Annotation*
--dontwarn com.razorpay.**
--keep class com.razorpay.** {*;}
--optimizations !method/inlining/
--keepclasseswithmembers class * {
-  public void onPayment*(...);
-}
+# Cashfree checkout (react-native-cashfree-pg-sdk): keep the PG SDK's classes for R8.
+-keep class com.cashfree.** { *; }
+-dontwarn com.cashfree.**
+-keep class com.reactnativecashfreepgsdk.** { *; }
+
+# Consultation calls (VideoSDK), per its docs: both lines (the keep rule alone fails R8 with a missing class).
+-keep class videosdk.org.** { *; }
+-dontwarn videosdk.org.**
