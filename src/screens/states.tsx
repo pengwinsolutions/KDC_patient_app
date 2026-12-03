@@ -30,7 +30,7 @@ import { StateBlock, LoadingState, EcgLoader, SkeletonDoctorCard, Skeleton, Bann
 import { SearchInput } from '../components/ui/Inputs'
 import { OFFLINE_TITLE, OfflineIllustration } from '../components/ui/Offline'
 import { Logo, EcgLine } from '../components/ui/Logo'
-import { rupee } from '../mock-data/mock'
+import { rupee } from '../domain/money'
 import { useNavigation } from '@react-navigation/native'
 import { useNav } from '../navigation/navigation'
 import { useHardwareBack } from '../hooks/useHardwareBack'

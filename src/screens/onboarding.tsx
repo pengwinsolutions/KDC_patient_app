@@ -34,7 +34,7 @@ import { InvalidOtpError } from '../services/auth'
 import { LIVE } from '../services/config'
 import { useAppConfig } from '../store/appConfig'
 import { errorMessage, ServiceError } from '../services/errors'
-import { NO_INTERNET, OFFLINE, restoreSession } from '../services/live/http'
+import { NO_INTERNET, restoreFailureMessage, restoreSession } from '../services/live/http'
 import { deviceOffline, onReconnect } from '../store/connectivity'
 import { loadMe, saveProfile } from '../services/live/me'
 import { syncAll } from '../services/live/sync'
@@ -135,7 +135,7 @@ export function SplashScreen() {
 
         {offline && (
           <Div className="mt-8 flex-col items-center gap-3 px-8">
-            <P className="text-center text-body-sm text-ink-500">{deviceOffline() ? NO_INTERNET : OFFLINE}</P>
+            <P className="text-center text-body-sm text-ink-500">{deviceOffline() ? NO_INTERNET : restoreFailureMessage()}</P>
             <Button variant="secondary" onClick={() => void restore()}>Try again</Button>
           </Div>
         )}

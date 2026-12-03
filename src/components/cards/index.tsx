@@ -22,9 +22,10 @@ import {
 } from '../primitives/icons'
 import { Avatar, Card, MetaChip, Rating, StatusBadge, Stepper, VerifiedMark } from '../ui/Display'
 import { Button } from '../ui/Button'
-import { rupee } from '../../mock-data/mock'
+import { rupee } from '../../domain/money'
 import type { Appointment, ConsultMode, Doctor, Lab, LabTest, Medicine, NotificationItem, PaymentMethod } from '../../types'
 import { getDoctor } from '../../store/catalog'
+import { useProfile } from '../../store/profile'
 import { useListQty } from '../../store/cart'
 import { usePricing } from '../../hooks/usePricing'
 import { MAX_QTY_PER_ITEM } from '../../domain/catalogue'
@@ -162,6 +163,8 @@ export function AppointmentCard({
 }) {
   const d = getDoctor(appointment.doctorId)
   const { Icon, verb } = MODE[appointment.mode]
+  // The account holder's own bookings don't say who they're for (the signed-in patient's name, not a demo one).
+  const selfName = useProfile((p) => p.profile.name)
   const statusTone =
     appointment.status === 'completed'
       ? 'success'
@@ -241,7 +244,7 @@ export function AppointmentCard({
           <P className="truncate text-body-sm text-ink-500">{d.specialty}</P>
           <P className="mt-[2px] flex-row items-center gap-1.5 text-caption text-ink-400">
             <Icon className="h-[12px] w-[12px]" strokeWidth={2.2} /> {verb}
-            {appointment.for !== 'Aarav Sharma' && <Span>· for {appointment.for.split(' (')[0]}</Span>}
+            {Boolean(appointment.for) && appointment.for !== selfName && <Span>· for {appointment.for.split(' (')[0]}</Span>}
           </P>
         </Div>
       </Div>

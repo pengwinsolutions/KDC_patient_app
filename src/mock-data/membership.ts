@@ -10,30 +10,33 @@
  */
 
 import type { BenefitArea, MembershipRecord, Plan, SavingsEntry } from '../types'
+import { LIVE } from '../services/config'
 
-/** Mirrors the admin panel. Percentages, not amounts — so it scales with price. */
+/**
+ * Mirrors the admin panel. Percentages, not amounts — so it scales with price.
+ * Live: zero until the server's caps load (never the demo's 25%).
+ */
 export const planConfig = {
   /** Set per category so operations can discount one stream harder than another. */
-  discount: {
-    consultations: 25,
-    pharmacy: 25,
-    diagnostics: 25,
-  } as Record<BenefitArea, number>,
+  discount: (LIVE ? { consultations: 0, pharmacy: 0, diagnostics: 0 } : { consultations: 25, pharmacy: 25, diagnostics: 25 }) as Record<BenefitArea, number>,
   /** Shown wherever the member rate is explained. */
-  headlineDiscount: 25,
+  headlineDiscount: LIVE ? 0 : 25,
 }
 
-export const plans: Plan[] = [
+/** Demo only: the prototype's plans. */
+const DEMO_PLANS: Plan[] = [
   { id: 'annual', name: '12 months', price: 2500, months: 12, discount: 25, tag: 'Best value', best: true },
   { id: 'half', name: '6 months', price: 1499, months: 6, discount: 15 },
   { id: 'quarter', name: '3 months', price: 849, months: 3, discount: 10 },
 ]
 
 /**
- * Live builds replace these figures in place with the server's plans and caps
- * (services/live/membership.ts), so every consumer reads what operations set.
- * Before they load there's no plan: `NO_PLAN`, priced at zero.
+ * The plans on sale. Live builds start with none and replace them in place with the
+ * server's plans and caps (services/live/membership.ts), so every consumer reads what
+ * operations set. Until they load there's no plan: `NO_PLAN`, priced at zero.
  */
+export const plans: Plan[] = LIVE ? [] : [...DEMO_PLANS]
+
 export const NO_PLAN: Plan = { id: '', name: '', price: 0, months: 12, discount: 0 }
 
 export const planById = (id: string) => plans.find((p) => p.id === id) ?? plans[0] ?? NO_PLAN

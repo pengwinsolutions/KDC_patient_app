@@ -14,7 +14,7 @@ import { Modal, SheetModal, StateBlock } from '../components/ui/Feedback'
 import { NotificationCard, AddressCard, PaymentRow } from '../components/cards/index'
 import { AddressFormSheet } from '../components/forms/Sheets'
 import { Logo } from '../components/ui/Logo'
-import { rupee } from '../mock-data/mock'
+import { rupee } from '../domain/money'
 import { useNav } from '../navigation/navigation'
 import type { Address, HelpQuestion, NotificationCategory, NotificationItem, PaymentRecord } from '../types'
 import { notificationFeed, useNotifications } from '../store/notifications'
@@ -222,7 +222,7 @@ export function ProfileScreen() {
                 <Span className="mt-0.5 block text-caption leading-[16px] text-white/60">
                   {active
                     ? `Valid until ${membership.renews} · ${rupee(saved)} saved`
-                    : `${plan.discount}% off consultations, medicines and tests`}
+                    : plan.discount ? `${plan.discount}% off consultations, medicines and tests` : 'Save on consultations, medicines and tests'}
                 </Span>
               </Span>
               <ChevronRight className="h-[17px] w-[17px] shrink-0 text-white/40" strokeWidth={2.4} />

@@ -29,7 +29,8 @@ import { Banner, Modal } from '../components/ui/Feedback'
 import { Loader } from '../components/ui/Loader'
 import { MODE, PaymentMethodRow } from '../components/cards/index'
 import { Logo, EcgLine } from '../components/ui/Logo'
-import { consultationModes, rupee } from '../mock-data/mock'
+import { consultationModes } from '../mock-data/mock'
+import { rupee } from '../domain/money'
 import type { ConsultMode } from '../types'
 import { MemberDiscountLine, PlusTag, PlusUpsell } from '../components/ui/Membership'
 import { CardFormSheet, MemberChoice, PatientPickerSheet, UpiFormSheet } from '../components/forms/Sheets'
@@ -189,7 +190,7 @@ export function ConsultTypeScreen() {
                 <Div className="mt-3.5 flex-row items-center justify-between border-t border-ink-100 pt-3.5">
                   <Div className="flex-row items-center gap-2">
                     <MetaChip>
-                      <Clock className="h-[11px] w-[11px]" /> {m.duration}
+                      <Clock className="h-[11px] w-[11px]" /> {consultMinutes(m.id)} min
                     </MetaChip>
                     {m.id === 'clinic' && <MetaChip>Physical exam</MetaChip>}
                   </Div>

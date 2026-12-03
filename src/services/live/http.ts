@@ -17,20 +17,33 @@ import type { PickedFile } from '../documents'
 
 type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
 
+/** A backend on this computer (Android emulator: 10.0.2.2; a device after `npm run api:reverse`: localhost). */
+const LOCAL_API = /^https?:\/\/(localhost|127\.0\.0\.1|10\.0\.2\.2)(:\d+)?(\/|$)/i
+export const isLocalApi = (baseUrl: string = API_CONFIG.baseUrl) => LOCAL_API.test(baseUrl)
+
+/** A request that never reached KDC+ (network down, DNS, timeout): no address, no developer steps. */
+export const CANT_CONNECT = 'Can’t connect. Check your internet connection and try again.'
+
 /**
- * The request never reached the server (no network, wrong address, timeout). Development
- * builds name the address, since there the usual cause is a backend that isn't running or
- * an Android device without the port forwarded.
+ * The request never reached the server (no network, wrong address, timeout). Only a build
+ * pointed at a local backend names the address and the developer steps, since there the
+ * usual cause is a backend that isn't running or an Android device without the port forwarded.
  */
-export const OFFLINE = __DEV__
-  ? `Can’t reach the KDC+ server at ${API_CONFIG.baseUrl}. Start the backend (npm run start:dev in KDC_backend); on an Android device over USB or wireless debugging, run npm run api:reverse (forwards the API and video ports).`
-  : 'Can’t reach KDC+. Check your connection and try again.'
+export function offlineMessage(baseUrl: string = API_CONFIG.baseUrl): string {
+  return isLocalApi(baseUrl)
+    ? `Can’t reach the KDC+ server at ${baseUrl}. Start the backend (npm run start:dev in KDC_backend); on an Android device over USB or wireless debugging, run npm run api:reverse (forwards the API and video ports).`
+    : CANT_CONNECT
+}
+export const OFFLINE = offlineMessage()
 /** The phone itself has no internet: say so plainly (not the server address, even in development). */
 export const NO_INTERNET = 'You’re offline. Check your Wi‑Fi or mobile data and try again.'
 /** The message for a request that never reached the server. */
 const unreachable = () => new ServiceError('unavailable', deviceOffline() ? NO_INTERNET : OFFLINE)
-/** The server answered but failed (5xx): the connection is fine, so don't send people to check it. */
-const SERVER_DOWN = 'KDC+ is having trouble right now. Please try again in a few minutes.'
+/**
+ * The server answered but failed (5xx), or something that isn't the KDC+ API answered (an HTML
+ * error or maintenance page from a proxy): the connection is fine, so don't send people to check it.
+ */
+export const SERVER_DOWN = 'KDC+ is temporarily unavailable. Please try again in a few minutes.'
 const SESSION_ENDED = 'Your session has ended. Please sign in again.'
 
 let onSessionEnded: (() => void) | null = null
@@ -88,7 +101,7 @@ export function refreshSession(): Promise<string | null> {
         return json.data.accessToken
       }
       if (status === 401) return null
-      throw new ServiceError('unavailable', SERVER_DOWN)
+      throw new ServiceError('unavailable', (status === 503 && json?.message) || SERVER_DOWN)
     } finally {
       refreshing = null
     }
@@ -103,6 +116,14 @@ export async function adoptSession(pair: { accessToken: string; refreshToken: st
   endedOnce = false
 }
 
+let restoreFailure = OFFLINE
+
+/**
+ * Why the last `restoreSession` came back 'offline', for the splash: couldn't connect
+ * (`OFFLINE`, or `NO_INTERNET` when the phone itself is offline) or KDC+ failing (`SERVER_DOWN`).
+ */
+export const restoreFailureMessage = () => restoreFailure
+
 /** On launch: is there a session to continue? 'offline' when the server can't say. */
 export async function restoreSession(): Promise<'signed-in' | 'signed-out' | 'offline'> {
   try {
@@ -110,7 +131,8 @@ export async function restoreSession(): Promise<'signed-in' | 'signed-out' | 'of
     const token = await refreshSession()
     if (token) endedOnce = false
     return token ? 'signed-in' : 'signed-out'
-  } catch {
+  } catch (e) {
+    restoreFailure = e instanceof ServiceError && e.message ? e.message : OFFLINE
     return (await loadRefreshToken()) ? 'offline' : 'signed-out'
   }
 }
@@ -156,7 +178,12 @@ export async function request<T = unknown>(method: Method, path: string, body?: 
       throw new ServiceError('session_ended', SESSION_ENDED)
     }
   }
-  if (res.status >= 200 && res.status < 300) return res.json?.data as T
+  if (res.status >= 200 && res.status < 300) {
+    if (res.status === 204) return undefined as T
+    // Something other than the KDC+ API answered (an HTML page from a proxy or captive portal).
+    if (!res.json || typeof res.json !== 'object') throw new ServiceError('unavailable', SERVER_DOWN)
+    return res.json.data as T
+  }
   throw failure(res.status, res.json)
 }
 

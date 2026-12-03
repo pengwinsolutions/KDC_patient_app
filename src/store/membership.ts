@@ -26,7 +26,7 @@ interface MembershipState extends MembershipRecord {
 const EMPTY: MembershipRecord = { status: 'none', planId: '', since: '', renews: '', daysLeft: 0, autoRenew: false, ledger: [] }
 
 const seed = LIVE
-  ? { ...EMPTY, pickedPlanId: 'annual', plans: [] as Plan[], rates: null, code: null }
+  ? { ...EMPTY, pickedPlanId: '', plans: [] as Plan[], rates: null, code: null }
   : { ...seedMembership, pickedPlanId: 'annual', plans: bundledPlans, rates: null, code: null }
 
 const live = () => require('../services/live/membership') as typeof import('../services/live/membership')

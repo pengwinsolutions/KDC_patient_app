@@ -54,7 +54,7 @@ import { Banner, SheetModal, Skeleton, StateBlock, Timeline, Toast, type Timelin
 import { Loader } from '../components/ui/Loader'
 import { MedicineCard, AddressCard, PaymentMethodRow } from '../components/cards/index'
 import { AddressFormSheet, MemberChoice } from '../components/forms/Sheets'
-import { rupee } from '../mock-data/mock'
+import { rupee } from '../domain/money'
 import { SCENE } from '../mock-data/media'
 import { MemberDiscountLine, PlusTag, PlusUpsell } from '../components/ui/Membership'
 import { useNav } from '../navigation/navigation'

@@ -26,7 +26,7 @@ import { SearchInput } from '../components/ui/Inputs'
 import { Avatar, Card, SectionHeader, StatusBadge, MetaChip } from '../components/ui/Display'
 import { BottomNav, HScroll } from '../components/ui/Nav'
 import { AppointmentCard, DoctorCard } from '../components/cards/index'
-import { rupee } from '../mock-data/mock'
+import { rupee } from '../domain/money'
 import { planById } from '../mock-data/membership'
 import { useNav } from '../navigation/navigation'
 import { getDoctor, getLab, getTest, useCatalog } from '../store/catalog'
@@ -274,12 +274,12 @@ export function HomeScreen() {
                 <Span className="flex-row items-center gap-2">
                   <Span className="text-body-lg font-bold text-white">KDC+ Plus</Span>
                   <Span className="rounded-[5px] bg-white/15 px-1.5 py-[1px] text-[9.5px] font-bold uppercase tracking-[.08em] text-white/80">
-                    {active ? 'Active' : `${plan.discount}% off`}
+                    {active ? 'Active' : plan.discount ? `${plan.discount}% off` : 'Subscribe'}
                   </Span>
                 </Span>
                 <Span className="mt-0.5 block text-caption leading-[16px] text-white/60">
                   {active
-                    ? `${rupee(saved)} saved so far · ${plan.discount}% off every bill`
+                    ? `${rupee(saved)} saved so far${plan.discount ? ` · ${plan.discount}% off every bill` : ''}`
                     : 'Save on every consultation, medicine and test'}
                 </Span>
               </Span>

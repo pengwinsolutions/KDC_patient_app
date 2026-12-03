@@ -97,9 +97,10 @@ export function describeMethod(method: PaymentMethod): string {
   return method.label
 }
 
-/** Spend per stream: the blueprint's baselines plus what was paid in the app. */
+/** Spend per stream. Live: the server's summary (zero until it loads). Demo: the blueprint's baselines plus what was paid in the app. */
 export function spendSummary(ledger: PaymentRecord[], server?: SpendSummary | null) {
   if (server) return { consultations: server.consultations, pharmacy: server.pharmacy, diagnostics: server.diagnostics }
+  if (LIVE) return { consultations: 0, pharmacy: 0, diagnostics: 0 }
   const added = ledger.filter((p) => !seedPayments.some((s) => s.id === p.id) && p.status === 'paid')
   const sum = (type: PaymentRecord['type']) => added.filter((p) => p.type === type).reduce((n, p) => n + p.amount, 0)
   return {

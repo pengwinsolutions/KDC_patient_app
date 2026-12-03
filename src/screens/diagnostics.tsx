@@ -52,7 +52,7 @@ import { Banner, Modal, SheetModal, Skeleton, Timeline, type TimelineStep } from
 import { SlotGroup, DateStrip } from '../components/ui/Scheduling'
 import { TestCard, LabCard, AddressCard } from '../components/cards/index'
 import { ReportPage, PAGE_W, PAGE_H } from '../components/ui/ReportPage'
-import { rupee } from '../mock-data/mock'
+import { rupee } from '../domain/money'
 import { SCENE } from '../mock-data/media'
 import { MemberDiscountLine, PlusTag } from '../components/ui/Membership'
 import { useNav } from '../navigation/navigation'

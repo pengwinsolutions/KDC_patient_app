@@ -1,7 +1,7 @@
 import { Btn, Div, P, Span } from '../primitives/index'
 import React from 'react'
 import { Sparkles } from '../primitives/icons'
-import { rupee } from '../../mock-data/mock'
+import { rupee } from '../../domain/money'
 import { planConfig } from '../../mock-data/membership'
 import { wouldSave } from '../../domain/pricing'
 import type { BenefitArea } from '../../types'
@@ -113,6 +113,8 @@ export function PlusUpsell({
   onJoin?: () => void
 }) {
   const save = wouldSave(amount, area)
+  // Live: nothing to promise until the server's plans and caps have loaded.
+  if (save <= 0) return null
   return (
     <Btn
       onPress={onJoin}

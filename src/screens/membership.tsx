@@ -17,16 +17,17 @@ import { Screen, DEVICE } from '../components/ui/Screen'
 import { ScreenHeader } from '../components/ui/Nav'
 import { Button, StickyBar, IconButton } from '../components/ui/Button'
 import { Card, SectionHeader, KeyValue, Divider, StatusBadge } from '../components/ui/Display'
-import { Modal } from '../components/ui/Feedback'
+import { Modal, Skeleton, StateBlock } from '../components/ui/Feedback'
+import { useQuery } from '@tanstack/react-query'
 import { PlusTag } from '../components/ui/Membership'
-import { rupee } from '../mock-data/mock'
+import { rupee } from '../domain/money'
 import { perMonth, planById, benefits, planConfig } from '../mock-data/membership'
 import { useNav } from '../navigation/navigation'
 import { savedByArea, totalSaved, useMembership } from '../store/membership'
 import { PAY_ONLINE, usePayments } from '../store/payments'
 import { LIVE } from '../services/config'
 import { errorMessage } from '../services/errors'
-import { endMembership } from '../services/live/membership'
+import { endMembership, loadPlans } from '../services/live/membership'
 import { useCheckout } from '../flows/payment'
 import { planTotals } from '../domain/pricing'
 import { renewalLabel } from '../services/account'
@@ -51,6 +52,37 @@ export function MembershipScreen() {
   // The plans on sale: bundled in demo, the server's in live (re-renders when they load).
   const plans = useMembership((s) => s.plans)
   const plan = planById(picked)
+  // Live: the server's plans, or a loading / error state (never the demo's plans or rates).
+  const noPlans = LIVE && plans.length === 0
+  const plansQuery = useQuery({ queryKey: ['membership-plans'], queryFn: loadPlans, enabled: noPlans, retry: false })
+
+  if (noPlans) {
+    return (
+      <Screen background="bg-canvas" onRefresh={() => plansQuery.refetch()}>
+        <ScreenHeader title="KDC+ Plus" />
+        <Div className="flex-1 gap-3 px-5 pb-[40px] pt-5">
+          {plansQuery.isError ? (
+            <StateBlock
+              compact
+              tone="critical"
+              icon={<Sparkles className="h-[26px] w-[26px]" strokeWidth={1.9} />}
+              title="Couldn’t load the plans"
+              body={errorMessage(plansQuery.error, 'Please try again.')}
+              primary={<Button onClick={() => void plansQuery.refetch()}>Try again</Button>}
+            />
+          ) : plansQuery.isSuccess ? (
+            <StateBlock compact icon={<Sparkles className="h-[26px] w-[26px]" strokeWidth={1.9} />} title="No plans on sale right now" body="Please check again later." />
+          ) : (
+            <>
+              <Skeleton className="h-[120px] w-full" rounded={20} />
+              <Skeleton className="h-[76px] w-full" rounded={20} />
+              <Skeleton className="h-[76px] w-full" rounded={20} />
+            </>
+          )}
+        </Div>
+      </Screen>
+    )
+  }
 
   return (
     <Screen background="bg-canvas" padBottom={false}>

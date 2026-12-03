@@ -43,7 +43,7 @@ jest.mock('@react-native-community/netinfo', () => require('@react-native-commun
 jest.mock('./src/services/config', () => {
   const live = Boolean(process.env.PATIENT_LIVE_URL);
   return {
-    API_CONFIG: { useMock: !live, baseUrl: process.env.PATIENT_LIVE_URL ?? 'https://api.kdcplus.in/api/v1', timeoutMs: 20000 },
+    API_CONFIG: { useMock: !live, baseUrl: process.env.PATIENT_LIVE_URL ?? 'https://api.kdcplus.com/api/v1', timeoutMs: 20000 },
     LIVE: live,
   };
 });

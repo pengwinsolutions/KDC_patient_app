@@ -43,7 +43,7 @@ import {
 import { BottomSheet, SkeletonDoctorCard } from '../components/ui/Feedback'
 import { DateStrip } from '../components/ui/Scheduling'
 import { DoctorCard, MODE, ModeIcon } from '../components/cards/index'
-import { rupee } from '../mock-data/mock'
+import { rupee } from '../domain/money'
 import type { ConsultMode, Doctor } from '../types'
 import { PlusTag } from '../components/ui/Membership'
 import { useNav } from '../navigation/navigation'

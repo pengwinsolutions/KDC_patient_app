@@ -20,7 +20,7 @@ npm run android                  # or: npm run ios
 
 `src/services/config.ts` decides, per build:
 
-- **Live** (`useMock: false`, the default): set `baseUrl` to the KDC+ backend's API root, e.g. `https://api.kdcplus.in/api/v1`. Patients sign in with their mobile number and a 6-digit SMS code. The first sign-in creates the account, and the patient then completes their profile (consent is required).
+- **Live** (`useMock: false`, the default): set `baseUrl` to the KDC+ backend's API root, e.g. `https://api.kdcplus.com/api/v1`. Patients sign in with their mobile number and a 6-digit SMS code. The first sign-in creates the account, and the patient then completes their profile (consent is required).
 - **Demo** (`useMock: true`): the original prototype, with seeded data on its fixed date (5 Oct 2025) and a prefilled sign-in. Never use it with real patients.
 
 ## Where things live

@@ -41,7 +41,7 @@ import type {
   ConsultMode,
 } from '../types'
 
-export const rupee = (n: number) => `₹${n.toLocaleString('en-IN')}`
+export { rupee } from '../domain/money'
 
 /* ------------------------------------------------------------------ Patient */
 

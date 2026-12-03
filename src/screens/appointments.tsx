@@ -17,7 +17,7 @@ import { Avatar, Card, KeyValue, Segmented, StatusBadge, Divider, VerifiedMark }
 import { Banner, StateBlock } from '../components/ui/Feedback'
 import { AppointmentCard, MODE } from '../components/cards/index'
 import { CancelAppointmentModal } from '../components/forms/AppointmentDialogs'
-import { rupee } from '../mock-data/mock'
+import { rupee } from '../domain/money'
 import { useNav } from '../navigation/navigation'
 import { appointmentById, isUpcoming, upcomingOf, useAppointments } from '../store/appointments'
 import { useBooking } from '../store/booking'
