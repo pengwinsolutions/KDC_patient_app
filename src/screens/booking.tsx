@@ -248,6 +248,9 @@ export function DateScreen() {
       }
     : demoView
   const onShownMonth = booking.date.year === year && booking.date.month === month
+  /* Live: a day with no open slots can't be booked, and a month with none says so (e.g. a doctor who hasn't set working hours yet). */
+  const selectedOpen = !LIVE || (onShownMonth && view.days.some((x) => x.date === booking.date.day && x.available))
+  const monthEmpty = LIVE && Boolean(monthDays) && !view.days.some((x) => x.available)
   const ModeIcon = MODE[booking.mode].Icon
   const liveEarliest = useEarliestSlots(d.id, booking.mode).data ?? []
   const earliest: { d: string; t: string; tone: string; date: CalendarDate }[] = LIVE
@@ -285,6 +288,16 @@ export function DateScreen() {
           onNext={() => setMonthOffset(clampMonthOffset(monthOffset + 1))}
         />
 
+        {monthEmpty && (
+          <Div className="mt-4">
+            <Banner
+              tone="caution"
+              title={`No open slots in ${view.label}`}
+              body={`${d.name} hasn’t opened any ${MODE[booking.mode].verb.toLowerCase()} times this month. Try the next month or another doctor.`}
+            />
+          </Div>
+        )}
+
         {earliest.length > 0 && <Div className="mt-4">
           <SectionHeader title="Earliest available" className="!px-0 pb-2.5" />
           <Div className=" grid-cols-2 gap-2.5">
@@ -308,9 +321,9 @@ export function DateScreen() {
       <StickyBar>
         <Div className="mb-3 flex-row items-center justify-between">
           <Span className="text-body-sm text-ink-500">Selected</Span>
-          <Span className="text-body-sm font-bold text-ink-900">{formatLong(booking.date)}</Span>
+          <Span className="text-body-sm font-bold text-ink-900">{selectedOpen ? formatLong(booking.date) : 'Pick an available date'}</Span>
         </Div>
-        <Button onClick={() => nav.navigate('select-slot')}>Continue</Button>
+        <Button disabled={!selectedOpen} onClick={() => nav.navigate('select-slot')}>Continue</Button>
       </StickyBar>
     </Screen>
   )
@@ -637,6 +650,15 @@ export function SummaryScreen() {
           />
         )}
 
+        {server?.memberFree && (
+          <Banner
+            tone="success"
+            icon={<Tag className="h-[16px] w-[16px]" strokeWidth={2.2} />}
+            title="Free with KDC+ Plus"
+            body="Your subscription covers this consultation: no consultation fee, no platform fee and nothing to pay."
+          />
+        )}
+
         {!pricing.active && !server?.isFollowUp && (
           <PlusUpsell amount={listFee} area="consultations" onJoin={() => nav.navigate('membership')} />
         )}
@@ -694,7 +716,7 @@ export function SummaryScreen() {
             <P className="font-display text-[21px] font-extrabold leading-none tabular-nums text-ink-900">{rupee(total)}</P>
           </Div>
           <Span className="flex-row items-center gap-1 text-caption text-ink-400">
-            <Lock className="h-[11px] w-[11px]" strokeWidth={2.4} /> Secure payment
+            <Lock className="h-[11px] w-[11px]" strokeWidth={2.4} /> {server?.free ? 'Nothing to pay' : 'Secure payment'}
           </Span>
         </Div>
         <Button onClick={() => nav.navigate('payment')}>{server?.free ? 'Continue' : 'Proceed to Payment'}</Button>
@@ -749,8 +771,9 @@ export function PaymentScreen() {
   const [sheet, setSheet] = React.useState<'upi' | 'card' | null>(null)
 
   const diagnostics = nav.from === 'diagnostics'
-  // Live: cash at collection only while the admin allows cash (config/public `payments.cash`).
-  const cashOn = useFeature('payments.cash')
+  // Live: cash at collection only while the admin allows cash (config/public `payments.cash`), and only
+  // for home collection (the server refuses cash for a lab visit: lab visits are paid online).
+  const cashOn = useFeature('payments.cash') && draft.method === 'Home Collection'
   // Live: online payment only while the server offers it (config/public `payments` isn't null).
   const onlineOn = useOnlinePayments()
   React.useEffect(() => {
@@ -782,6 +805,8 @@ export function PaymentScreen() {
   const listed = base + platform
   const total = bill.total
   const freeFollowUp = Boolean(server?.isFollowUp && server.free)
+  /* Live: a free booking (a free follow-up, or a KDC+ Plus member's consultation) is confirmed without a payment. */
+  const freeBooking = !diagnostics && Boolean(server?.free)
   const window = draft.time ? collectionWindow(draft.time) : null
   const collection = draft.method === 'Home Collection' ? 'Home collection' : 'Lab visit'
   const what = diagnostics ? `${test.short} · ${lab.name}` : `${d.name} · ${MODE[booking.mode].verb}`
@@ -887,7 +912,7 @@ export function PaymentScreen() {
         )}
 
         {/* Live: Cashfree checkout offers UPI, cards, net banking and wallets itself; card details never reach KDC+. */}
-        {LIVE_PAYMENT && !freeFollowUp && (
+        {LIVE_PAYMENT && !freeBooking && (
           <Div>
             <SectionHeader title="Pay using" className="!px-0 pb-2.5" />
             <Div className="gap-2">
@@ -1006,7 +1031,7 @@ export function PaymentScreen() {
           </Btn>
         )}
         <Button disabled={priceUnknown || priceFailed} loading={priceUnknown && !priceFailed} onClick={pay} icon={<Lock className="h-[16px] w-[16px]" strokeWidth={2.4} />}>
-          {freeFollowUp ? 'Confirm free follow-up' : LIVE_PAYMENT && atCollection ? 'Confirm booking' : `Pay ${rupee(total)}`}
+          {freeFollowUp ? 'Confirm free follow-up' : freeBooking ? 'Confirm free consultation' : LIVE_PAYMENT && atCollection ? 'Confirm booking' : `Pay ${rupee(total)}`}
         </Button>
       </StickyBar>
 

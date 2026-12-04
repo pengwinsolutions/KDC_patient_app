@@ -50,6 +50,7 @@ import {
   type ProfileForm,
 } from '../validation/schemas'
 import { useSession } from '../store/session'
+import { logout } from '../store/reset'
 import { ageFromDob, useProfile } from '../store/profile'
 import { useCountdown } from '../hooks/useCountdown'
 import { showToast } from '../store/toast'
@@ -89,6 +90,8 @@ export function SplashScreen() {
     try {
       await enterApp(nav)
     } catch (e) {
+      // A bug while loading (not a connection problem) would otherwise hide behind the offline message.
+      if (__DEV__ && !(e instanceof ServiceError)) console.error('Splash: loading the app failed', e)
       if (!(e instanceof ServiceError && e.code === 'session_ended')) setOffline(true)
     }
   }, [advance, nav])
@@ -779,7 +782,18 @@ export function ProfileSetupScreen() {
               <ChevronLeft className="h-[20px] w-[20px] text-white" strokeWidth={2.4} />
             </IconButton>
           ) : (
-            <Span className="h-[38px]" />
+            // A wrong number, or someone else's half-finished sign-up on this phone: sign out and start again.
+            <Btn
+              onPress={() => {
+                logout()
+                nav.resetTo('login')
+              }}
+              accessibilityLabel="Use another mobile number"
+              className="tap h-[38px] flex-row items-center gap-1.5 rounded-chip bg-white/10 px-3"
+            >
+              <ChevronLeft className="h-[16px] w-[16px] text-white" strokeWidth={2.4} />
+              <Span className="text-body-sm font-semibold text-white">Use another number</Span>
+            </Btn>
           )}
           <Span className="rounded-chip bg-white/10 px-2.5 py-1 text-[10.5px] font-bold uppercase tracking-[.12em] text-white/85">Almost there</Span>
         </Div>

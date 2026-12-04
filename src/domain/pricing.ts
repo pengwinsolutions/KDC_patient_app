@@ -15,7 +15,20 @@ export function rateFor(
   if (membership.status !== 'active') return 0
   // Live: the server's own rates for this membership, which its bills use.
   if (membership.rates) return membership.rates[area] ?? 0
-  return Math.min(planById(membership.planId).discount, planConfig.discount[area])
+  return planRate(planById(membership.planId), area)
+}
+
+/** A plan's rate for an area, as a subscriber gets it: its own discount there, capped per category. 100 is free. */
+export function planRate(plan: Pick<Plan, 'discount' | 'discounts'>, area: BenefitArea): number {
+  return Math.min(plan.discounts?.[area] ?? plan.discount, planConfig.discount[area])
+}
+
+/** The plan's offer in a few words: "25% off every bill", or "Up to 100% off" when the areas differ. */
+export function planSummary(plan: Pick<Plan, 'discount' | 'discounts'>, areas: BenefitArea[] = ['consultations', 'pharmacy', 'diagnostics'], where = 'every bill'): string {
+  const rates = areas.map((a) => planRate(plan, a))
+  const top = Math.max(...rates)
+  if (rates.every((r) => r === top)) return top >= 100 ? 'Everything free' : `${top}% off ${where}`
+  return `Up to ${top}% off`
 }
 
 /**

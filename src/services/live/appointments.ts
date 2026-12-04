@@ -193,6 +193,8 @@ export interface ConsultPrice {
   memberDiscount: number
   discountLabel: string | null
   isFollowUp: boolean
+  /** A KDC+ Plus member's free consultation (no payment step). */
+  memberFree?: boolean
   total: number
   free: boolean
 }

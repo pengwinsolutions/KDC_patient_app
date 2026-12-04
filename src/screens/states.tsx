@@ -46,6 +46,7 @@ import { REFUND_DAYS } from '../domain/pricing'
 import { finishConsultation } from '../flows/consultation'
 import { CancelAppointmentModal } from '../components/forms/AppointmentDialogs'
 import { MOCK_TODAY } from '../domain/schedule'
+import { ServiceError } from '../services/errors'
 import type { Doctor } from '../types'
 
 const surname = (d: Doctor) => `Dr. ${d.name.split(' ').slice(-1)[0]}`
@@ -227,8 +228,12 @@ export function EmptyDiagnosticsScreen() {
 
 /* ----------------------------------------------------------- S07 API error */
 
-/** The API error block, for use inside a list that failed to load. */
-export function ApiErrorBody({ onRetry }: { onRetry: () => void }) {
+/**
+ * The API error block, for use inside a list that failed to load. Pass the query's `error`: a request
+ * that never reached the server says so ("Can't connect…") instead of blaming the server.
+ */
+export function ApiErrorBody({ onRetry, error }: { onRetry: () => void; error?: unknown }) {
+  const reason = error instanceof ServiceError && error.code === 'unavailable' && error.message ? error.message : 'Something went wrong on our side, not yours.'
   return (
     <Div className="pt-6">
       <StateBlock
@@ -236,7 +241,7 @@ export function ApiErrorBody({ onRetry }: { onRetry: () => void }) {
         tone="critical"
         icon={<CloudOff className="h-[26px] w-[26px]" strokeWidth={1.8} />}
         title="We couldn’t load this"
-        body="Something went wrong on our side, not yours."
+        body={reason}
         primary={<Button onClick={onRetry} icon={<RefreshCw className="h-[17px] w-[17px]" strokeWidth={2.3} />}>Try again</Button>}
       />
     </Div>
@@ -422,7 +427,9 @@ export function PaymentProcessingScreen() {
   const inflight = useCheckout((s) => s.inflight)
   const cashChosen = usePayments((s) => s.selectedMethodId === CASH_ON_DELIVERY.id) && cashAllowed()
   // Cash on delivery places the order without taking a payment: don't say "paying" or "Cashfree".
-  const cash = LIVE && (inflight ? !inflight.hold.online : (intent?.kind === 'pharmacy' || intent?.kind === 'diagnostic') && cashChosen)
+  const cash = LIVE && (inflight ? !inflight.hold.online : (intent?.kind === 'pharmacy' || (intent?.kind === 'diagnostic' && intent.method === 'Home Collection')) && cashChosen)
+  // A free booking (a free follow-up or a KDC+ Plus member's consultation): nothing is paid now or later.
+  const nothingDue = cash && (inflight?.hold.amount ?? intent?.amount) === 0
 
   // Android back would drop the patient on the bill with the charge still running (and a Pay
   // button to press again): it's held until the payment settles, as the screen asks.
@@ -442,13 +449,13 @@ export function PaymentProcessingScreen() {
     <Screen background="bg-white" padBottom={false}>
       <Div className=" flex-1 flex-col items-center justify-center px-8">
         <EcgLoader
-          label={cash ? 'Placing your order' : 'Confirming your payment'}
-          sub={cash ? 'Just a moment. You’ll pay when it arrives.' : 'This usually takes a few seconds. Please don’t close the app or press back.'}
+          label={nothingDue ? 'Confirming your booking' : cash ? 'Placing your order' : 'Confirming your payment'}
+          sub={nothingDue ? 'Just a moment.' : cash ? 'Just a moment. You’ll pay when it arrives.' : 'This usually takes a few seconds. Please don’t close the app or press back.'}
         />
 
         <Div className="mt-9 w-full rounded-card bg-ink-50 p-4">
           <Div className="flex-row items-center justify-between">
-            <Span className="text-body-sm text-ink-500">{cash ? 'Pay on delivery' : 'Paying'}</Span>
+            <Span className="text-body-sm text-ink-500">{nothingDue ? 'To pay' : cash ? 'Pay on delivery' : 'Paying'}</Span>
             <Span className="text-title-sm text-ink-900">{rupee(inflight?.hold.amount ?? intent?.amount ?? (LIVE ? 0 : 799))}</Span>
           </Div>
           <Divider className="my-3" />
@@ -468,7 +475,7 @@ export function PaymentProcessingScreen() {
 
         <Div className="mt-6 flex-row items-center gap-2 text-caption text-ink-400">
           <Span className="h-[6px] w-[6px] animate-pulse rounded-full bg-brand-600" />
-          {cash ? 'Cash on delivery' : LIVE ? 'Secured by Cashfree' : 'Verifying with your bank'}
+          {nothingDue ? 'Nothing to pay' : cash ? 'Cash on delivery' : LIVE ? 'Secured by Cashfree' : 'Verifying with your bank'}
         </Div>
       </Div>
     </Screen>

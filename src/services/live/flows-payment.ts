@@ -137,7 +137,8 @@ export async function runLivePayment(
   inflight: Inflight | null,
   keep: (f: Inflight | null) => void,
 ): Promise<PaymentOutcome> {
-  const online = intent.kind === 'membership' || intent.kind === 'consultation' ? true : paysOnline()
+  // Cash is collected at home only: a lab visit is paid online (the server refuses cash for it).
+  const online = intent.kind === 'membership' || intent.kind === 'consultation' || (intent.kind === 'diagnostic' && intent.method !== 'Home Collection') ? true : paysOnline()
   const key = purchaseKey(intent, online)
   let current = inflight?.key === key ? inflight : null
   if (inflight && !current) {

@@ -19,6 +19,7 @@ import {
   Smartphone,
   Bell,
   Sparkles,
+  Award,
 } from '../primitives/icons'
 import { Avatar, Card, MetaChip, Rating, StatusBadge, Stepper, VerifiedMark } from '../ui/Display'
 import { Button } from '../ui/Button'
@@ -62,10 +63,13 @@ export function DoctorCard({
     return (
       <Btn
         onPress={onView}
-        className="tap w-[228px] shrink-0 rounded-card bg-white p-3.5 text-left shadow-tile"
+        className={`tap w-[228px] shrink-0 rounded-card p-3.5 text-left shadow-tile ${doctor.apollo ? 'bg-gold-50 ring-2 ring-gold-300' : 'bg-white'}`}
       >
+        {doctor.apollo ? <ApolloTag premium className="mb-2.5 self-start" /> : null}
         <Div className="flex-row items-start gap-3">
-          <Avatar src={doctor.photo} name={doctor.name} size={52} radius={16} />
+          <PremiumAvatar on={doctor.apollo} size={52} radius={16}>
+            <Avatar src={doctor.photo} name={doctor.name} size={52} radius={16} />
+          </PremiumAvatar>
           <Div className="min-w-0 flex-1">
             <Div className="flex-row items-center gap-1">
               <P className="truncate text-title-sm text-ink-900">{doctor.name}</P>
@@ -79,7 +83,7 @@ export function DoctorCard({
             </Div>
           </Div>
         </Div>
-        <Div className="mt-3 flex-row items-center justify-between border-t border-ink-100 pt-2.5">
+        <Div className={`mt-3 flex-row items-center justify-between border-t pt-2.5 ${doctor.apollo ? 'border-gold-200' : 'border-ink-100'}`}>
           <Span className="text-body-sm font-bold text-ink-900">{rupee(doctor.fees.video)}</Span>
           <Span className={`text-caption font-semibold ${doctor.availableToday ? 'text-vital-600' : 'text-ink-400'}`}>
             {doctor.availableToday ? 'Available today' : doctor.nextSlot}
@@ -89,16 +93,18 @@ export function DoctorCard({
     )
   }
 
-  return (
-    <Card elevation="tile" className="p-4">
+  const body = (
+    <>
       <Btn onPress={onView} className="tap flex-row w-full gap-3.5 text-left">
-        <Avatar src={doctor.photo} name={doctor.name} size={64} radius={18} />
+        <PremiumAvatar on={doctor.apollo} size={64} radius={18}>
+          <Avatar src={doctor.photo} name={doctor.name} size={64} radius={18} />
+        </PremiumAvatar>
         <Div className="min-w-0 flex-1">
           <Div className="flex-row items-center gap-1.5">
             <P className="truncate text-title-sm text-ink-900">{doctor.name}</P>
             <VerifiedMark />
           </Div>
-          <P className="mt-[1px] truncate text-body-sm font-medium text-brand-600">{doctor.specialty}</P>
+          <P className={`mt-[1px] truncate text-body-sm font-medium ${doctor.apollo ? 'text-gold-700' : 'text-brand-600'}`}>{doctor.specialty}</P>
           <P className="mt-[2px] truncate text-caption text-ink-400">{doctor.qualification}</P>
           <Div className="mt-1.5 flex-row items-center gap-2.5">
             <Rating value={doctor.rating} count={doctor.reviews} size={12} />
@@ -117,10 +123,10 @@ export function DoctorCard({
         ) : null}
       </Div>
 
-      <Div className="mt-3 flex-row items-center gap-1.5 rounded-chip bg-ink-50 px-3 py-2">
+      <Div className={`mt-3 flex-row items-center gap-1.5 rounded-chip px-3 py-2 ${doctor.apollo ? 'bg-white ring-1 ring-gold-200' : 'bg-ink-50'}`}>
         {(['video', 'audio', 'clinic'] as ConsultMode[]).map((m, i) => (
           <React.Fragment key={m}>
-            {i > 0 && <Span className="h-[14px] w-px bg-ink-200" />}
+            {i > 0 && <Span className={`h-[14px] w-px ${doctor.apollo ? 'bg-gold-200' : 'bg-ink-200'}`} />}
             <Span className="flex-row flex-1 items-center justify-center gap-1.5 text-caption text-ink-500">
               <ModeIcon mode={m} size={13} />
               <Span className="font-semibold text-ink-800">{rupee(doctor.fees[m])}</Span>
@@ -129,7 +135,7 @@ export function DoctorCard({
         ))}
       </Div>
 
-      <Div className="mt-3.5 flex-row items-center justify-between gap-3 border-t border-ink-100 pt-3.5">
+      <Div className={`mt-3.5 flex-row items-center justify-between gap-3 border-t pt-3.5 ${doctor.apollo ? 'border-gold-200' : 'border-ink-100'}`}>
         <Div className="min-w-0">
           <P className="text-caption text-ink-400">Next available</P>
           <P
@@ -144,7 +150,52 @@ export function DoctorCard({
           Book
         </Button>
       </Div>
+    </>
+  )
+
+  // Apollo doctors get a premium card: a dark band with "APOLLO" in gold, a gold outline, a warm gold
+  // body, a gold ring round the photo and a gold-edged fee strip. Everyone else keeps the plain card.
+  if (doctor.apollo) {
+    return (
+      <Card elevation="tile" padded={false} className="overflow-hidden bg-gold-50 ring-2 ring-gold-300">
+        <Div className="flex-row items-center gap-2 bg-ink-900 px-4 py-2.5">
+          <Award className="h-[16px] w-[16px] text-gold-300" strokeWidth={2.4} />
+          <Span className="text-[12px] font-extrabold uppercase tracking-[.18em] text-gold-300">Apollo</Span>
+          <Span className="flex-1 text-[11px] font-semibold text-white/60">Hospitals doctor</Span>
+          <Span className="flex-row items-center gap-1 rounded-full bg-gold-500 px-2 py-[3px]">
+            <Sparkles className="h-[11px] w-[11px] text-ink-900" strokeWidth={2.6} />
+            <Span className="text-[10px] font-extrabold uppercase tracking-[.08em] text-ink-900">Premium</Span>
+          </Span>
+        </Div>
+        <Div className="p-4">{body}</Div>
+      </Card>
+    )
+  }
+  return (
+    <Card elevation="tile" className="p-4">
+      {body}
     </Card>
+  )
+}
+
+/** The "APOLLO" label (gold on dark) on compact doctor cards and the doctor's profile; `premium` adds "· Premium". */
+export function ApolloTag({ className = '', premium = false }: { className?: string; premium?: boolean }) {
+  return (
+    <Span className={`flex-row items-center gap-1 rounded-[7px] bg-ink-900 px-2 py-[4px] ${className}`}>
+      <Award className="h-[11px] w-[11px] text-gold-300" strokeWidth={2.6} />
+      <Span className="text-[10px] font-extrabold uppercase tracking-[.14em] text-gold-300">Apollo</Span>
+      {premium ? <Span className="text-[10px] font-semibold text-white/70">· Premium</Span> : null}
+    </Span>
+  )
+}
+
+/** A gold ring round an Apollo doctor's photo; other photos are left as they are. */
+function PremiumAvatar({ on, size, radius, children }: { on?: boolean; size: number; radius: number; children: React.ReactNode }) {
+  if (!on) return <>{children}</>
+  return (
+    <Div className="shrink-0 items-center justify-center bg-gold-400" style={{ width: size + 5, height: size + 5, borderRadius: radius + 2.5 }}>
+      {children}
+    </Div>
   )
 }
 

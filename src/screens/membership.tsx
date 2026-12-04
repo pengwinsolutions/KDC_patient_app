@@ -28,8 +28,10 @@ import { PAY_ONLINE, usePayments } from '../store/payments'
 import { LIVE } from '../services/config'
 import { errorMessage } from '../services/errors'
 import { endMembership, loadPlans } from '../services/live/membership'
+import { memberPerks } from '../services/live/doctors'
 import { useCheckout } from '../flows/payment'
-import { planTotals } from '../domain/pricing'
+import { planRate, planSummary, planTotals } from '../domain/pricing'
+import type { BenefitArea, Plan } from '../types'
 import { renewalLabel } from '../services/account'
 import { showToast } from '../store/toast'
 
@@ -45,6 +47,16 @@ const AREA_ICON = {
  * The offer, for a patient who has no membership. One promise — a flat
  * percentage off everything KDC+ charges for — and the arithmetic to prove it.
  */
+
+/** Live: KDC+ Plus members book video, audio and in-person consultations free (Settings → healthcare). */
+const freeConsults = () => LIVE && memberPerks.freeConsultations
+/** An area's offer for the plan: "Free" (free consultations, or a 100% discount) or "25%". */
+const areaFree = (plan: Plan, area: BenefitArea) => (area === 'consultations' && freeConsults()) || planRate(plan, area) >= 100
+const areaShort = (plan: Plan, area: BenefitArea) => (areaFree(plan, area) ? 'Free' : `${planRate(plan, area)}%`)
+const areaLong = (plan: Plan, area: BenefitArea, label: string) => (areaFree(plan, area) ? `Free ${label.toLowerCase()}` : `${planRate(plan, area)}% off ${label.toLowerCase()}`)
+/** The offer in a few words, with free consultations named when the setting is on. */
+const offer = (plan: Plan, where?: string) => (freeConsults() ? `Free consults · ${planSummary(plan, ['pharmacy', 'diagnostics'])}` : planSummary(plan, undefined, where))
+
 export function MembershipScreen() {
   const nav = useNav()
   const picked = useMembership((s) => s.pickedPlanId)
@@ -117,7 +129,9 @@ export function MembershipScreen() {
         </Div>
 
         <P className="relative mt-4 font-display text-[29px] font-extrabold leading-[34px] tracking-[-0.7px] text-white">
-          {planConfig.headlineDiscount}% off every consultation, medicine and test.
+          {freeConsults()
+            ? `Free doctor consultations, and ${planConfig.headlineDiscount}% off every medicine and test.`
+            : `${planConfig.headlineDiscount}% off every consultation, medicine and test.`}
         </P>
         <P className="relative mt-2.5 text-body-lg leading-[23px] text-white/65">
           One subscription. The lower price is applied automatically at checkout — there is no code to remember and
@@ -131,7 +145,7 @@ export function MembershipScreen() {
               <Div key={b.area} className="flex-1 rounded-tile bg-white/10 p-3 ring-1 ring-inset  ring-white/15">
                 <Icon className="h-[17px] w-[17px] text-gold-300" strokeWidth={2.1} />
                 <P className="mt-2 text-[22px] font-extrabold leading-none tabular-nums text-white">
-                  {plan.discount}%
+                  {areaShort(plan, b.area)}
                 </P>
                 <P className="mt-1.5 text-caption leading-[15px] text-white/55">{b.label}</P>
               </Div>
@@ -172,7 +186,7 @@ export function MembershipScreen() {
                       )}
                     </Div>
                     <P className="mt-0.5 text-caption text-ink-400">
-                      {p.discount}% off · {rupee(perMonth(p))}/month
+                      {offer(p)} · {rupee(perMonth(p))}/month
                     </P>
                   </Div>
 
@@ -197,7 +211,7 @@ export function MembershipScreen() {
                   </Span>
                   <Div className="min-w-0 flex-1">
                     <P className="text-body-lg font-semibold text-ink-900">
-                      {plan.discount}% off {b.label.toLowerCase()}
+                      {areaLong(plan, b.area, b.label)}
                     </P>
                     <P className="mt-0.5 text-caption leading-[17px] text-ink-400">{b.detail}</P>
                   </Div>
@@ -247,7 +261,7 @@ export function MembershipCheckoutScreen() {
       kind: 'membership',
       amount: total,
       title: `KDC+ Plus · ${plan.name}`,
-      subtitle: `${plan.discount}% off every bill`,
+      subtitle: offer(plan),
       planId: plan.id,
       planName: plan.name,
     })
@@ -266,7 +280,7 @@ export function MembershipCheckoutScreen() {
             </Span>
             <Div className="min-w-0 flex-1">
               <P className="text-body-lg font-bold text-white">KDC+ Plus · {plan.name}</P>
-              <P className="text-caption text-white/55">{plan.discount}% off across all three services</P>
+              <P className="text-caption text-white/55">{offer(plan, 'across all three services')}</P>
             </Div>
           </Div>
           <Div className="mt-3.5 flex-row items-center gap-1.5">
@@ -372,7 +386,7 @@ export function MembershipSuccessScreen() {
           </Div>
           <Div className="mt-2.5 flex-row items-center justify-between">
             <Span className="text-body text-white/60">Discount</Span>
-            <Span className="text-body font-semibold text-gold-300">{plan.discount}% on everything</Span>
+            <Span className="text-body font-semibold text-gold-300">{offer(plan)}</Span>
           </Div>
           <Div className="mt-2.5 flex-row items-center justify-between">
             <Span className="text-body text-white/60">Valid until</Span>
@@ -500,7 +514,7 @@ export function MembershipManageScreen() {
                   </Span>
                   <Div className="min-w-0 flex-1">
                     <P className="text-body-lg font-semibold text-ink-900">{b.label}</P>
-                    <P className="mt-0.5 text-caption text-ink-400">{plan.discount}% off every bill</P>
+                    <P className="mt-0.5 text-caption text-ink-400">{areaFree(plan, b.area) ? (b.area === 'consultations' ? 'Free consultations' : 'Free') : `${planRate(plan, b.area)}% off every bill`}</P>
                   </Div>
                   <Span className="shrink-0 text-title-sm tabular-nums text-vital-700">
                     {rupee(byArea[b.area])}

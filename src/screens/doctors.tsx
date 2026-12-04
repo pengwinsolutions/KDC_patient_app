@@ -42,7 +42,7 @@ import {
 } from '../components/ui/Display'
 import { BottomSheet, SkeletonDoctorCard } from '../components/ui/Feedback'
 import { DateStrip } from '../components/ui/Scheduling'
-import { DoctorCard, MODE, ModeIcon } from '../components/cards/index'
+import { ApolloTag, DoctorCard, MODE, ModeIcon } from '../components/cards/index'
 import { rupee } from '../domain/money'
 import type { ConsultMode, Doctor } from '../types'
 import { PlusTag } from '../components/ui/Membership'
@@ -178,7 +178,7 @@ export function DoctorSearchScreen() {
             {results.isPending ? (
               <SkeletonDoctorCard />
             ) : results.isError ? (
-              <ApiErrorBody onRetry={() => results.refetch()} />
+              <ApiErrorBody error={results.error} onRetry={() => results.refetch()} />
             ) : results.data?.length ? (
               <DoctorResults doctors={results.data} />
             ) : (
@@ -578,7 +578,7 @@ export function DoctorListScreen() {
         {result.isPending ? (
           [0, 1, 2, 3].map((i) => <SkeletonDoctorCard key={i} />)
         ) : result.isError ? (
-          <ApiErrorBody onRetry={() => result.refetch()} />
+          <ApiErrorBody error={result.error} onRetry={() => result.refetch()} />
         ) : found.length ? (
           <DoctorResults doctors={found} />
         ) : (
@@ -687,6 +687,7 @@ export function DoctorProfileScreen() {
             <Div className="flex-row items-center gap-1.5">
               <P className="text-title-lg text-white">{d.name}</P>
               <VerifiedMark size={18} />
+              {d.apollo ? <ApolloTag className="ml-1 ring-1 ring-white/40" /> : null}
             </Div>
             <P className="mt-1 text-body-lg font-medium text-white/85">{d.specialty}</P>
             {!!d.moreSpecialties?.length && (

@@ -36,12 +36,16 @@ export interface CareRules {
 /** The server's booking rules (GET /config/public?app=patient); the defaults until loaded. */
 export const careRules: CareRules = { platformFee: 49, freeCancelMinutes: 60, lateCancelFeePercent: 50, bookingHorizonDays: 60, waitingRoomOpensMinutes: 10, doctorLateRefundMinutes: 15, pharmacyDeliveryFee: 39, pharmacyFreeDeliveryAbove: 300, pharmacyPackLeadMinutes: 60, labVisitDiscount: 50, homeCollectionFee: 0 }
 
-/** Adopts the numeric rules from a /config/public body. */
-export function applyCareRules(rules?: Partial<Record<keyof CareRules, unknown>> | null) {
+/** KDC+ Plus perks the server switches on (GET /config/public?app=patient); off until loaded. */
+export const memberPerks = { freeConsultations: false }
+
+/** Adopts the numeric rules (and the member perks) from a /config/public body. */
+export function applyCareRules(rules?: Partial<Record<keyof CareRules | 'memberFreeConsultations', unknown>> | null) {
   for (const k of Object.keys(careRules) as (keyof CareRules)[]) {
     const v = rules?.[k]
     if (typeof v === 'number') careRules[k] = v
   }
+  if (typeof rules?.memberFreeConsultations === 'boolean') memberPerks.freeConsultations = rules.memberFreeConsultations
 }
 
 /** The booking rules, with the rest of the public config (features, maintenance…). */
@@ -65,6 +69,8 @@ interface DirectoryRow {
   experienceYears: number | null
   languages: string[]
   hospital: string | null
+  /** An Apollo doctor (newer servers). */
+  isApollo?: boolean
   locality: string | null
   city: string | null
   fees: Record<ConsultMode, number | null>
@@ -107,6 +113,7 @@ export function toDoctor(r: DirectoryRow, detail?: DirectoryDetail, previous?: D
   const base: Doctor = {
     id: r.code,
     name: r.name,
+    apollo: Boolean(r.isApollo),
     qualification: r.qualification ?? '',
     specialty: r.specialty?.practitionerTitle ?? r.specialty?.name ?? '',
     specialtySlug: r.specialty?.slug,

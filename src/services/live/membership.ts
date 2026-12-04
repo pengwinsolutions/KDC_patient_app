@@ -17,6 +17,8 @@ interface PlanView {
   price: number
   months: number
   discountPct: number
+  /** Each area's discount before the caps (newer servers). */
+  discounts?: Rates
   gst: number
   totalWithGst: number
   tag: string | null
@@ -40,7 +42,7 @@ export interface MembershipView {
 }
 
 export function toPlan(p: PlanView): Plan {
-  return { id: p.code, name: p.name, price: num(p.price), months: p.months, discount: p.discountPct, tag: p.tag ?? undefined, best: p.isBest, gst: num(p.gst), total: num(p.totalWithGst) }
+  return { id: p.code, name: p.name, price: num(p.price), months: p.months, discount: p.discountPct, discounts: p.discounts, tag: p.tag ?? undefined, best: p.isBest, gst: num(p.gst), total: num(p.totalWithGst) }
 }
 
 /**
@@ -52,7 +54,8 @@ export async function loadPlans(): Promise<Plan[]> {
   const list = r.plans.map(toPlan)
   sharedPlans.splice(0, sharedPlans.length, ...list)
   planConfig.discount = { ...r.caps }
-  planConfig.headlineDiscount = Math.min(Math.max(0, ...list.map((p) => p.discount)), Math.max(r.caps.consultations, r.caps.pharmacy, r.caps.diagnostics))
+  // The best any plan gives in any area, after the caps.
+  planConfig.headlineDiscount = Math.max(0, ...list.flatMap((p) => (['consultations', 'pharmacy', 'diagnostics'] as const).map((a) => Math.min(p.discounts?.[a] ?? p.discount, r.caps[a]))))
   const picked = useMembership.getState().pickedPlanId
   useMembership.setState({ plans: list, pickedPlanId: list.some((p) => p.id === picked) ? picked : (list.find((p) => p.best) ?? list[0])?.id ?? picked })
   return list

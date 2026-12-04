@@ -69,6 +69,8 @@ export interface DoctorDetail {
 
 export interface Doctor extends DoctorDetail {
   id: string
+  /** An Apollo doctor (set by KDC+): shown on its own card. */
+  apollo?: boolean
   name: string
   qualification: string
   specialty: string
@@ -507,6 +509,8 @@ export interface Plan {
   /** Billed period in months — drives the per-month figure shown on the card. */
   months: number
   discount: number
+  /** Each area's discount when the plan sets pharmacy / lab tests apart (else `discount` for all). */
+  discounts?: Partial<Record<BenefitArea, number>>
   tag?: string
   best?: boolean
   /** Live: the server's GST and total for the plan. */
