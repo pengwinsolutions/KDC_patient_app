@@ -2,7 +2,7 @@ import { Btn, Div, P, Span } from '../components/primitives/index'
 import { REFUND_DAYS } from '../domain/pricing'
 import React from 'react'
 import { Linking } from 'react-native'
-import { User, Users, HeartPulse, CalendarDays, FileText, FlaskConical, CreditCard, MapPin, Bell, ShieldCheck, LifeBuoy, Settings as SettingsIcon, ChevronRight, Sparkles, Pencil, LogOut, Lock, FileCheck, MessageSquare, Phone, Plus, Droplet, Trash2, Download } from '../components/primitives/icons'
+import { User, Users, HeartPulse, CalendarDays, FileText, FlaskConical, CreditCard, MapPin, Bell, ShieldCheck, LifeBuoy, Settings as SettingsIcon, ChevronRight, Sparkles, Pencil, LogOut, FileCheck, MessageSquare, Phone, Plus, Droplet, Trash2, Download } from '../components/primitives/icons'
 import { Screen, DEVICE } from '../components/ui/Screen'
 import { refreshInbox } from '../notifications/inbox'
 import { Deferred } from '../components/ui/Deferred'
@@ -39,8 +39,6 @@ import { loadRecordCounts } from '../services/live/records'
 import { createTicket, loadTicketCategories } from '../services/live/support'
 import { filePaths, openFileOrToast } from '../flows/files'
 import { useAppConfig, useFeature } from '../store/appConfig'
-import { api } from '../services/live/http'
-import { DataSharingSheet, DevicesSheet } from '../components/forms/PrivacySheets'
 import { useRecords } from '../store/records'
 import { orderPrescription } from '../flows/prescriptions'
 import { pickPhoto } from '../flows/photo'
@@ -162,7 +160,6 @@ export function ProfileScreen() {
   const accountMenu = [
     { Icon: MapPin, label: 'Saved addresses', sub: `${addressCount} addresses`, screen: 'addresses' },
     { Icon: Bell, label: 'Notifications', sub: 'Push, SMS and email', screen: 'notifications' },
-    { Icon: ShieldCheck, label: 'Privacy & security', sub: 'Data, consent and devices', screen: 'settings' },
     { Icon: LifeBuoy, label: 'Help & support', sub: 'Chat, call and FAQs', screen: 'help' },
     { Icon: SettingsIcon, label: 'Settings', sub: 'Notifications, legal, account', screen: 'settings' },
   ]
@@ -670,17 +667,6 @@ export function SettingsScreen() {
   const settings = useSettings()
   const [confirm, setConfirm] = React.useState<'logout' | 'delete' | null>(null)
   const [deleting, setDeleting] = React.useState(false)
-  const [sheet, setSheet] = React.useState<'sharing' | 'devices' | null>(null)
-  const devices = useQuery({
-    queryKey: ['sessions'],
-    queryFn: () => api.get<{ id: number; platform: string | null; current: boolean }[]>('me/sessions'),
-    enabled: LIVE,
-  })
-  const access = useQuery({
-    queryKey: ['record-access', patient.id],
-    queryFn: () => api.get<{ grants: { active: boolean; doctor: { name: string } }[] }>(`patient/members/${patient.id}/record-access`),
-    enabled: LIVE && Boolean(patient.id),
-  })
   const signOut = () => {
     logout()
     nav.resetTo('login')
@@ -699,8 +685,6 @@ export function SettingsScreen() {
     }
     signOut()
   }
-  const activeGrants = (access.data?.grants ?? []).filter((g) => g.active)
-  const sessionCount = devices.data?.length ?? 0
   return (
     <Screen background="bg-canvas" padBottom={false}>
       <ScreenHeader title="Settings" />
@@ -730,42 +714,6 @@ export function SettingsScreen() {
             ))}
           </Group>
         </Div>
-
-        <Div>
-          <SectionHeader title="Privacy & security" className="!px-0 pb-2.5" />
-          <Group>
-            <SettingToggle
-              label="Face ID lock"
-              sub="Require Face ID to open KDC+"
-              on={settings.toggles.faceIdLock}
-              onToggle={() => settings.toggle('faceIdLock')}
-            />
-            <ListRow
-              icon={<Lock className="h-[16px] w-[16px]" strokeWidth={2.1} />}
-              title="Manage data sharing"
-              subtitle={LIVE ? (activeGrants.length ? `${activeGrants.length} doctor${activeGrants.length === 1 ? '' : 's'} can see your records` : 'No doctor currently has access') : 'Which doctors can see your records'}
-              onClick={() => (LIVE ? setSheet('sharing') : showToast('No doctor currently has access', 'info'))}
-            />
-            <ListRow
-              icon={<ShieldCheck className="h-[16px] w-[16px]" strokeWidth={2.1} />}
-              title="Signed-in devices"
-              subtitle={LIVE ? `${sessionCount} active session${sessionCount === 1 ? '' : 's'}` : '2 active devices'}
-              onClick={() => (LIVE ? setSheet('devices') : showToast('iPhone 16 Pro and this device', 'info'))}
-            />
-            <ListRow
-              icon={<Download className="h-[16px] w-[16px]" strokeWidth={2.1} />}
-              title="Download my data"
-              subtitle="Export records as PDF"
-              last
-              onClick={() =>
-                LIVE
-                  ? showToast('Not available in the app yet', 'info', 'Ask KDC+ support for a copy of your records')
-                  : showToast('Export saved to Files', 'success', 'KDC-records.pdf')
-              }
-            />
-          </Group>
-        </Div>
-
 
         <Div>
           <SectionHeader title="Legal" className="!px-0 pb-2.5" />
@@ -805,7 +753,6 @@ export function SettingsScreen() {
         </Div>
       </Div>
 
-
       {confirm && (
         <Modal
           tone="critical"
@@ -844,8 +791,6 @@ export function SettingsScreen() {
           }}
         />
       )}
-      {LIVE && sheet === 'sharing' && <DataSharingSheet memberId={patient.id} onClose={() => { setSheet(null); void access.refetch() }} />}
-      {LIVE && sheet === 'devices' && <DevicesSheet onClose={() => { setSheet(null); void devices.refetch() }} />}
     </Screen>
   )
 }

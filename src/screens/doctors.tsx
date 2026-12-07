@@ -234,8 +234,8 @@ export function DoctorSearchScreen() {
                   <Span className="flex-col h-[34px] w-[34px] items-center justify-center rounded-[11px] bg-brand-50">
                     <Icon className="h-[16px] w-[16px] text-brand-600" strokeWidth={2.1} />
                   </Span>
-                  {/* One line, shrinking for long names (it broke "Ophthalmology" mid-word). */}
-                  <P className="mt-2.5 text-[12px] font-bold leading-[15px] text-ink-900" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
+                  {/* Every name at one size; a long one wraps to a second line (hyphenated), and two lines are kept for all so the tiles match. */}
+                  <P className="mt-2.5 text-[12px] font-bold leading-[15px] text-ink-900" numberOfLines={2} textBreakStrategy="highQuality" android_hyphenationFrequency="full" style={{ alignSelf: 'stretch', textAlign: 'left', minHeight: 30 }}>
                     {s.name}
                   </P>
                   <P className="mt-[3px] text-[10.5px] text-ink-400">{plural(s.count, 'doctor')}</P>

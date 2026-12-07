@@ -160,9 +160,12 @@ export async function payFor(purposeCode: string, idempotencyKey: string): Promi
       if (v?.status === 'paid') return v.fulfilment === 'pending' ? poll(payment.code) : { status: 'paid' }
       return { status: 'cancelled' }
     }
-    // A failed attempt: the server may still learn of a later success (webhook), so ask it.
-    const checked = await poll(payment.code).catch(() => null)
-    if (checked?.status === 'paid' || checked?.status === 'refunded') return checked
+    // A failed attempt: one quick look at the server (it may already have a success). No long wait
+    // here — it left the patient on "Confirming…" with Back blocked for ~12s after closing Checkout;
+    // the failed screen keeps checking quietly and moves on if a late success arrives.
+    const v = await api.get<PaymentView>(`patient/payments/${payment.code}`).catch(() => null)
+    if (v?.fulfilment === 'refunded') return { status: 'refunded', reason: v.failureReason ? `${v.failureReason} ${REFUNDED}` : REFUNDED }
+    if (v?.status === 'paid') return v.fulfilment === 'pending' ? poll(payment.code) : { status: 'paid' }
     return { status: 'failed', reason: outcome === 'network' ? NETWORK_DROPPED : sdkReason(e) }
   }
   try {
