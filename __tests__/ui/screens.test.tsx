@@ -20,8 +20,8 @@ describe('every screen in the registry', () => {
     resetNav()
   })
 
-  test('registry has all 83 screens', () => {
-    expect(SCREENS).toHaveLength(83)
+  test('registry has all 84 screens', () => {
+    expect(SCREENS).toHaveLength(84)
   })
 
   test.each(SCREENS.map((s) => [s.id, s.Component] as const))('%s renders', async (_id, Component) => {

@@ -24,6 +24,7 @@ export interface PrescriptionView {
   followUp: { required: boolean; date: string | null; mode: string | null; note: string | null }
   issuedAt: string | null
   validUntil: string | null
+  cancelReason?: string | null
 }
 
 /** Prescription documents by code, and their doctors' details as the prescription states them. */
@@ -72,6 +73,7 @@ export function toDoc(p: PrescriptionView): PrescriptionDoc {
     investigations: p.investigations ?? [],
     followUp: followUpLine(p.followUp),
     active: p.active,
+    ...(p.status === 'cancelled' ? { cancelled: true, ...(p.cancelReason ? { cancelReason: p.cancelReason } : {}) } : {}),
   }
 }
 
@@ -82,7 +84,7 @@ export function toSummary(p: PrescriptionView): PrescriptionSummary {
     date: atToDay(p.issuedAt),
     specialty: p.doctor.specialty ?? '',
     items: p.items.length,
-    status: p.active ? 'active' : 'completed',
+    status: p.status === 'cancelled' ? 'cancelled' : p.active ? 'active' : 'completed',
     rxId: p.code,
     appointmentId: p.appointmentCode,
     medicineNames: p.items.map((i) => i.name),

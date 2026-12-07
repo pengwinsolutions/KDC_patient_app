@@ -471,9 +471,12 @@ export function VideoCallScreen() {
             <IconButton size={52} tone={call.speakerOn ? 'glassActive' : 'glass'} label="Speaker" onClick={call.toggleSpeaker}>
               <Volume2 className="h-[21px] w-[21px]" strokeWidth={2.1} />
             </IconButton>
-            <IconButton size={52} tone="glass" label="Chat" onClick={() => showToast('Chat with your doctor is coming soon', 'info')}>
-              <MessageSquare className="h-[20px] w-[20px]" strokeWidth={2.1} />
-            </IconButton>
+            {/* Live: there's no in-call chat yet. */}
+            {!LIVE && (
+              <IconButton size={52} tone="glass" label="Chat" onClick={() => showToast('Chat with your doctor is coming soon', 'info')}>
+                <MessageSquare className="h-[20px] w-[20px]" strokeWidth={2.1} />
+              </IconButton>
+            )}
             <IconButton size={52} tone="danger" label="End call" onClick={() => endAndComplete(nav)}>
               <PhoneOff className="h-[21px] w-[21px]" strokeWidth={2.2} />
             </IconButton>

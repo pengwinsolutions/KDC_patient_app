@@ -1,6 +1,7 @@
 import { Btn, Div, P, Span, TextAreaField, TextField } from '../primitives/index'
 import { useLocal } from '../../hooks/useLocal'
 import React from 'react'
+import { Keyboard } from 'react-native'
 import { Search, ChevronDown, Check } from '../primitives/icons'
 import { SheetModal } from './Feedback'
 
@@ -76,6 +77,8 @@ export function SelectField({
   options,
   sheetTitle,
   onChange,
+  searchable = false,
+  disabled = false,
 }: {
   value?: string
   placeholder?: string
@@ -85,31 +88,50 @@ export function SelectField({
   options?: string[]
   sheetTitle?: string
   onChange?: (value: string) => void
+  /** A search box above the list (long lists: states, cities). */
+  searchable?: boolean
+  /** Not usable yet (e.g. the city before a state is picked): greyed, and opens nothing. */
+  disabled?: boolean
 }) {
   const [open, setOpen] = React.useState(false)
+  const [search, setSearch] = React.useState('')
+  const term = search.trim().toLowerCase()
+  const shown = options && term ? options.filter((o) => o.toLowerCase().includes(term)) : options
+  const close = () => {
+    setOpen(false)
+    setSearch('')
+  }
   return (
     <>
       <Btn
-        onPress={options ? () => setOpen(true) : onClick}
-        className={`tap flex-row h-[52px] w-full items-center justify-between rounded-ctl bg-white px-4 text-left ring-1 ring-inset  ring-ink-200 ${className}`}
+        onPress={disabled ? undefined : options ? () => setOpen(true) : onClick}
+        disabled={disabled}
+        accessibilityState={{ disabled }}
+        className={`tap flex-row h-[52px] w-full items-center justify-between rounded-ctl px-4 text-left ring-1 ring-inset  ring-ink-200 ${disabled ? 'bg-ink-50' : 'bg-white'} ${className}`}
       >
         <Span className={`text-body-lg ${value ? 'text-ink-900' : 'text-ink-300'}`}>{value || placeholder}</Span>
         <ChevronDown className="h-[18px] w-[18px] text-ink-400" />
       </Btn>
       {options && (
-        <SheetModal visible={open} onClose={() => setOpen(false)} title={sheetTitle ?? placeholder}>
+        <SheetModal visible={open} onClose={close} title={sheetTitle ?? placeholder}>
           <Div className="gap-2 pb-2">
-            {options.map((option) => (
+            {searchable && <SearchInput placeholder={`Search ${(sheetTitle ?? 'options').toLowerCase()}`} value={search} onChange={setSearch} />}
+            {shown?.map((option) => (
               <RadioRow
                 key={option}
                 title={option}
                 selected={option === value}
                 onClick={() => {
                   onChange?.(option)
-                  setOpen(false)
+                  // With the search keyboard up, Android keeps the modal on screen: drop the keyboard, then close.
+                  if (searchable && Keyboard.isVisible()) {
+                    Keyboard.dismiss()
+                    requestAnimationFrame(close)
+                  } else close()
                 }}
               />
             ))}
+            {searchable && shown?.length === 0 && <P className="py-4 text-center text-body-sm text-ink-500">No match for “{search.trim()}”</P>}
           </Div>
         </SheetModal>
       )}

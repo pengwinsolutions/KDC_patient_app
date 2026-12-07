@@ -22,6 +22,12 @@ export interface Profile {
   bloodGroup: string
   photo?: string
   city: string
+  /** The state or union territory, as listed in domain/cities (STATES). */
+  state?: string
+  /** The area or locality in the city (Miyapur): the closest doctors come first. */
+  area?: string
+  /** The mobile operator of the registered number, as shown: Jio, Airtel, Vi, BSNL or Other. */
+  mobileNetwork?: string
 }
 
 export interface FamilyMember {
@@ -82,6 +88,12 @@ export interface Doctor extends DoctorDetail {
   languages: string[]
   hospital: string
   locality: string
+  /** Live: the doctor's city. */
+  city?: string
+  /** Live: in the patient's city (the directory was asked with it). */
+  nearby?: boolean
+  /** Live: in the patient's area (same locality, or within a few km of it). */
+  inArea?: boolean
   distanceKm: number
   photo: string
   fees: Record<ConsultMode, number>
@@ -209,6 +221,9 @@ export interface PrescriptionDoc {
   followUp: string
   /** Live: still valid for ordering medicines (issued, not past its valid-until date). */
   active?: boolean
+  /** Live: the doctor cancelled it (never valid for ordering), and why. */
+  cancelled?: boolean
+  cancelReason?: string
 }
 
 export interface PrescriptionSummary {
@@ -217,7 +232,7 @@ export interface PrescriptionSummary {
   date: string
   specialty: string
   items: number
-  status: 'active' | 'completed'
+  status: 'active' | 'completed' | 'cancelled'
   rxId: string
   /** Live: the consultation it was issued in, and the medicine names (for search). */
   appointmentId?: string
@@ -403,6 +418,8 @@ export interface DiagnosticOrder {
   title?: string
   testNames?: string[]
   labName?: string
+  /** Live: the collection day (YYYY-MM-DD). */
+  slotDate?: string
   statusLabel?: string
   canCancel?: boolean
   /** Live: the code the patient reads out to the technician at the door. */
@@ -444,6 +461,10 @@ export interface PatientReport {
   status: 'ready' | 'processing'
   flagged: number
   pages: number
+  /** Live: the lab booking it came from, to track it while the report is processing. */
+  bookingCode?: string
+  /** Live: when the sample was collected (a day label), if known. */
+  collected?: string
 }
 
 /* ----------------------------------------------------------------- Records */

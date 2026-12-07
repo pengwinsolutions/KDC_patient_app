@@ -26,6 +26,7 @@ import { Button, StickyBar } from '../components/ui/Button'
 import { Avatar, Card, KeyValue, MetaChip, SectionHeader, StatusBadge, Divider, VerifiedMark } from '../components/ui/Display'
 import { Calendar, SlotGroup } from '../components/ui/Scheduling'
 import { Banner, Modal } from '../components/ui/Feedback'
+import { openLegal } from '../domain/legal'
 import { Loader } from '../components/ui/Loader'
 import { MODE, PaymentMethodRow } from '../components/cards/index'
 import { Logo, EcgLine } from '../components/ui/Logo'
@@ -209,7 +210,7 @@ export function ConsultTypeScreen() {
             tone="brand"
             icon={<Info className="h-[16px] w-[16px]" strokeWidth={2.2} />}
             title="Not sure which to pick?"
-            body="Video works for most new problems. Audio is ideal for follow-ups and report reviews."
+            body="Video works for most new problems and follow-ups. Choose in-person when the doctor needs to examine you."
           />
         </Div>
       </Div>
@@ -251,6 +252,13 @@ export function DateScreen() {
   /* Live: a day with no open slots can't be booked, and a month with none says so (e.g. a doctor who hasn't set working hours yet). */
   const selectedOpen = !LIVE || (onShownMonth && view.days.some((x) => x.date === booking.date.day && x.available))
   const monthEmpty = LIVE && Boolean(monthDays) && !view.days.some((x) => x.available)
+  /* Live: the day picked (today, at first) has no open slot: pick the month's first open day instead,
+     so the screen never shows a highlighted day that can't be booked. */
+  const firstOpen = view.days.find((x) => x.available)?.date
+  React.useEffect(() => {
+    if (LIVE && monthDays && !selectedOpen && firstOpen) booking.setDate({ year, month, day: firstOpen })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [monthDays, selectedOpen, firstOpen, year, month])
   const ModeIcon = MODE[booking.mode].Icon
   const liveEarliest = useEarliestSlots(d.id, booking.mode).data ?? []
   const earliest: { d: string; t: string; tone: string; date: CalendarDate }[] = LIVE
@@ -282,7 +290,7 @@ export function DateScreen() {
           year={view.year}
           startOffset={view.startOffset}
           days={view.days}
-          selected={onShownMonth ? booking.date.day : undefined}
+          selected={onShownMonth && selectedOpen ? booking.date.day : undefined}
           onSelect={(day) => booking.setDate({ year, month, day })}
           onPrev={() => setMonthOffset(clampMonthOffset(monthOffset - 1))}
           onNext={() => setMonthOffset(clampMonthOffset(monthOffset + 1))}
@@ -706,6 +714,8 @@ export function SummaryScreen() {
               ? `Cancel up to ${careRules.freeCancelMinutes} minutes before the appointment for a full refund to the original payment method.`
               : 'Cancel up to one hour before the appointment for a full refund to the original payment method.'
           }
+          action="Cancellation & Refund Policy"
+          onAction={() => openLegal('refund')}
         />
       </Div>
 
@@ -867,7 +877,7 @@ export function PaymentScreen() {
 
   return (
     <Screen background="bg-canvas" padBottom={false}>
-      <ScreenHeader title="Payment" subtitle={`Paying ${rupee(total)}`} />
+      <ScreenHeader title={freeBooking ? 'Confirm booking' : 'Payment'} subtitle={freeBooking ? 'Nothing to pay' : `Paying ${rupee(total)}`} />
 
       <Div className="flex-1 gap-5 px-5 pb-[130px] pt-4">
         {/* What is being paid for — this screen serves two journeys */}
@@ -886,7 +896,7 @@ export function PaymentScreen() {
           <Span className="inline-flex flex-row shrink-0 items-baseline gap-1.5">
             <Span className="text-title-sm tabular-nums text-ink-900">{rupee(total)}</Span>
             {saved > 0 && (
-              <Span className="text-caption tabular-nums text-ink-300 line-through">{rupee(listed)}</Span>
+              <Span className="text-caption tabular-nums text-ink-300 line-through">{rupee(freeBooking ? base : listed)}</Span>
             )}
           </Span>
         </Div>
@@ -1018,10 +1028,12 @@ export function PaymentScreen() {
 
         </>)}
 
-        <Div className="flex-row items-center justify-center gap-2 pt-1 text-caption text-ink-400">
-          <ShieldCheck className="h-[13px] w-[13px] text-vital-600" strokeWidth={2.3} />
-          {LIVE_PAYMENT ? 'Secured by Cashfree · KDC+ never sees your card details' : 'PCI-DSS compliant · KDC+ never stores your card details'}
-        </Div>
+        {!freeBooking && (
+          <Div className="flex-row items-center justify-center gap-2 pt-1 text-caption text-ink-400">
+            <ShieldCheck className="h-[13px] w-[13px] text-vital-600" strokeWidth={2.3} />
+            {LIVE_PAYMENT ? 'Secured by Cashfree · KDC+ never sees your card details' : 'PCI-DSS compliant · KDC+ never stores your card details'}
+          </Div>
+        )}
       </Div>
 
       <StickyBar>

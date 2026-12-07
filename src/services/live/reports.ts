@@ -22,6 +22,7 @@ export interface ApiReport {
   status: 'processing' | 'ready'
   lab: string | null
   memberId: number | null
+  bookingCode?: string | null
   collectedAt: string | null
   reportedAt: string | null
   flagged: number
@@ -52,6 +53,8 @@ export function toReport(r: ApiReport): PatientReport {
     status: r.status,
     flagged: r.flagged,
     pages: r.pages,
+    ...(r.bookingCode ? { bookingCode: r.bookingCode } : {}),
+    ...(r.collectedAt ? { collected: atToDay(r.collectedAt) } : {}),
   }
 }
 

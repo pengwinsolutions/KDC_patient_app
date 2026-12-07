@@ -97,7 +97,8 @@ export function useFeature(key: string): boolean {
 export const MODE_FEATURE = { video: 'consultations.video', audio: 'consultations.audio', clinic: 'consultations.clinic' } as const
 
 /** Is this consultation mode offered? */
-export const modeOn = (mode: keyof typeof MODE_FEATURE, features?: Record<string, boolean>) => featureOn(MODE_FEATURE[mode], features)
+/** Audio consultations are no longer offered (video and in-person only); past audio visits still open. */
+export const modeOn = (mode: keyof typeof MODE_FEATURE, features?: Record<string, boolean>) => mode !== 'audio' && featureOn(MODE_FEATURE[mode], features)
 
 /** Can the patient choose to pay in cash (on delivery, or at collection)? */
 export const cashAllowed = () => featureOn('payments.cash')

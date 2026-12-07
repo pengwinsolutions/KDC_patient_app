@@ -45,7 +45,7 @@ export const planById = (id: string) => plans.find((p) => p.id === id) ?? plans[
 export const perMonth = (p: Plan) => Math.round(p.price / p.months)
 
 export const benefits: { area: BenefitArea; label: string; detail: string }[] = [
-  { area: 'consultations', label: 'Consultations', detail: 'Every video, audio and in-person visit' },
+  { area: 'consultations', label: 'Consultations', detail: 'Every video and in-person visit' },
   { area: 'pharmacy', label: 'Pharmacy', detail: 'On medicine orders, over the regular price' },
   { area: 'diagnostics', label: 'Diagnostics', detail: 'Lab tests and home sample collection' },
 ]

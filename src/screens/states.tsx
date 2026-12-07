@@ -709,7 +709,7 @@ export function VideoLostScreen() {
             </Button>
           </Div>
           <P className="mt-3.5 text-center text-caption text-white/45">
-            If this keeps happening, switch to an audio consultation.
+            If this keeps happening, move closer to your Wi-Fi router or switch to mobile data.
           </P>
         </Div>
       </Div>
@@ -767,9 +767,13 @@ export function AudioLostScreen() {
 
 export function ReportPendingScreen() {
   const nav = useNav()
+  const code: string | undefined = nav.params.id
+  const report = useCatalog((s) => (LIVE ? s.labReports.find((r) => r.id === code) : undefined))
+  // Live: the real report and the booking it came from; no fixed lab, step or time.
+  const trackId = LIVE ? report?.bookingCode : undefined
   return (
     <Screen background="bg-canvas" padBottom={false}>
-      <ScreenHeader title="Lab report" subtitle="KDC-LR-66104" />
+      <ScreenHeader title="Lab report" subtitle={LIVE ? code ?? '' : 'KDC-LR-66104'} />
       <Div className=" flex-1 flex-col justify-center pb-[140px]">
         <StateBlock
           tone="brand"
@@ -779,19 +783,34 @@ export function ReportPendingScreen() {
         />
 
         <Div className="mt-8 gap-3 px-5">
-          <Card elevation="tile">
-            <Div className="flex-row items-center justify-between">
-              <Span className="text-body-sm text-ink-500">Expected by</Span>
-              <Span className="text-title-sm text-ink-900">Today, 6:45 PM</Span>
-            </Div>
-            <Divider className="my-3" />
-            <Div className="flex-row items-center gap-1.5">
-              {[1, 2, 3, 4, 5].map((i) => (
-                <Span key={i} className={`h-[4px] flex-1 rounded-full ${i <= 4 ? 'bg-brand-600' : 'bg-ink-100'}`} />
-              ))}
-            </Div>
-            <P className="mt-2.5 text-caption text-ink-400">Step 4 of 5 · Processing at Dr. Lal PathLabs</P>
-          </Card>
+          {LIVE ? (
+            report && (
+              <Card elevation="tile">
+                <P className="text-title-sm text-ink-900">{report.name}</P>
+                {(report.lab || report.collected) && (
+                  <>
+                    <Divider className="my-3" />
+                    {report.lab ? <KeyValue label="Lab" value={report.lab} /> : null}
+                    {report.collected ? <KeyValue label="Sample collected" value={report.collected} /> : null}
+                  </>
+                )}
+              </Card>
+            )
+          ) : (
+            <Card elevation="tile">
+              <Div className="flex-row items-center justify-between">
+                <Span className="text-body-sm text-ink-500">Expected by</Span>
+                <Span className="text-title-sm text-ink-900">Today, 6:45 PM</Span>
+              </Div>
+              <Divider className="my-3" />
+              <Div className="flex-row items-center gap-1.5">
+                {[1, 2, 3, 4, 5].map((i) => (
+                  <Span key={i} className={`h-[4px] flex-1 rounded-full ${i <= 4 ? 'bg-brand-600' : 'bg-ink-100'}`} />
+                ))}
+              </Div>
+              <P className="mt-2.5 text-caption text-ink-400">Step 4 of 5 · Processing at Dr. Lal PathLabs</P>
+            </Card>
+          )}
 
           <Banner
             tone="brand"
@@ -802,11 +821,16 @@ export function ReportPendingScreen() {
         </Div>
       </Div>
 
-      <StickyBar>
-        <Button variant="tertiary" onClick={() => nav.navigate('diagnostic-tracking', { tab: 'orders' })}>
-          Track this booking
-        </Button>
-      </StickyBar>
+      {(!LIVE || trackId) && (
+        <StickyBar>
+          <Button
+            variant="tertiary"
+            onClick={() => nav.navigate('diagnostic-tracking', { tab: 'orders', ...(trackId ? { params: { id: trackId } } : {}) })}
+          >
+            Track this booking
+          </Button>
+        </StickyBar>
+      )}
     </Screen>
   )
 }

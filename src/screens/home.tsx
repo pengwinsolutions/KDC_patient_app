@@ -1,5 +1,6 @@
 import { Btn, Div, P, Span } from '../components/primitives/index'
 import React from 'react'
+import { Button } from '../components/ui/Button'
 import {
   Bell,
   Video,
@@ -27,6 +28,7 @@ import { Avatar, Card, SectionHeader, StatusBadge, MetaChip } from '../component
 import { BottomNav, HScroll } from '../components/ui/Nav'
 import { AppointmentCard, DoctorCard } from '../components/cards/index'
 import { rupee } from '../domain/money'
+import { isNearby, nearbyFirst } from '../domain/nearby'
 import { planById } from '../mock-data/membership'
 import { useNav } from '../navigation/navigation'
 import { getDoctor, getLab, getTest, useCatalog } from '../store/catalog'
@@ -38,7 +40,7 @@ import { useUnreadCount } from '../store/notifications'
 import { useBooking } from '../store/booking'
 import { useDiscovery } from '../store/discovery'
 import { orderPrescription } from '../flows/prescriptions'
-import { showToast } from '../store/toast'
+import { openDirections } from '../flows/directions'
 import { StateBlock } from '../components/ui/Feedback'
 import { LIVE } from '../services/config'
 import { featureOn, modeOn, useAppConfig } from '../store/appConfig'
@@ -84,10 +86,19 @@ export function HomeScreen() {
   const rxDoctor = getDoctor(prescription.doctorId)
   const rxActive = useCatalog((s) => s.prescriptionHistory.find((p) => p.rxId === s.prescription.id)?.status === 'active')
   const patient = useProfile((s) => s.profile)
+  const place = { city: patient.city, state: patient.state, area: patient.area }
+  const topDoctors = nearbyFirst(doctors, place).slice(0, 4)
+  const anyNearby = topDoctors.some((d) => isNearby(d, place))
   const unread = useUnreadCount()
   const diagnostics = useOrders((s) => s.diagnostics)
   /* Live: the patient's next active lab booking, if any. */
-  const nextTest = LIVE ? diagnostics.find((o) => o.status === 'active') : diagnosticOrderById(diagnostics, undefined)
+  // Live: still to be collected (not missed, not already collected), the soonest booked first.
+  const todayIso = new Date(Date.now() + 5.5 * 3_600_000).toISOString().slice(0, 10)
+  const nextTest = LIVE
+    ? diagnostics
+        .filter((o) => o.status === 'active' && !o.missed && (o.fixedStage ?? 0) < 2 && (!o.slotDate || o.slotDate >= todayIso))
+        .sort((a, b) => (a.slotDate ?? '').localeCompare(b.slotDate ?? ''))[0]
+    : diagnosticOrderById(diagnostics, undefined)
   const membership = useMembership()
   const plan = planById(membership.planId)
   const saved = totalSaved(membership.ledger)
@@ -306,12 +317,23 @@ export function HomeScreen() {
                 upcoming.paymentRequired
                   ? nav.navigate('appointment-detail', { params: { id: upcoming.id } })
                   : upcoming.mode === 'clinic'
-                  ? showToast('Opening directions', 'info', upcoming.location)
+                  ? void openDirections(upcoming.location)
                   : nav.navigate('waiting-room', { params: { id: upcoming.id } })
               }
             />
           ) : (
-            <StateBlock compact tone="brand" icon={<Clock className="h-[26px] w-[26px]" strokeWidth={1.9} />} title="No upcoming appointments" />
+            <StateBlock
+              compact
+              tone="brand"
+              icon={<Clock className="h-[26px] w-[26px]" strokeWidth={1.9} />}
+              title="No upcoming appointments"
+              body="Consult a verified doctor by video or at the clinic."
+              primary={
+                <Button size="md" onClick={() => nav.navigate('doctor-search', { tab: 'doctors' })}>
+                  Book a consultation
+                </Button>
+              }
+            />
           )}
         </Div>
 
@@ -407,14 +429,12 @@ export function HomeScreen() {
                 <HomeIcon className="h-[19px] w-[19px] text-vital-600" strokeWidth={2} />
               </Span>
               <Div className="min-w-0 flex-1">
-                <Div className="flex-row items-start justify-between gap-2">
-                  <P className="min-w-0 flex-1 truncate text-title-sm text-ink-900">{getTest(nextTest.testId).short} test</P>
-                  <StatusBadge tone="brand" dot>
-                    Confirmed
-                  </StatusBadge>
-                </Div>
+                <P className="text-title-sm text-ink-900" numberOfLines={2}>{LIVE && nextTest.title ? nextTest.title : `${getTest(nextTest.testId).short} test`}</P>
+                <StatusBadge className="mt-1 self-start" tone={nextTest.paymentRequired ? 'caution' : 'brand'} dot>
+                  {nextTest.paymentRequired ? 'Awaiting payment' : LIVE && nextTest.statusLabel ? nextTest.statusLabel : 'Confirmed'}
+                </StatusBadge>
                 <P className="mt-0.5 truncate text-body-sm text-ink-500">
-                  {`${nextTest.method === 'Home Collection' ? 'Home collection' : 'Lab visit'} · ${getLab(nextTest.labId).name}`}
+                  {[nextTest.method === 'Home Collection' ? 'Home collection' : 'Lab visit', nextTest.labName || getLab(nextTest.labId).name].filter(Boolean).join(' · ')}
                 </P>
                 <Div className="mt-2 flex-row items-center gap-1.5 whitespace-nowrap text-caption font-semibold text-ink-700">
                   <Clock className="h-[13px] w-[13px] shrink-0 text-ink-400" strokeWidth={2.2} />
@@ -425,11 +445,11 @@ export function HomeScreen() {
           </Card>
         </Div>}
 
-        {/* ---------------------------------------------------- Top doctors */}
-        <Div className="mt-7">
+        {/* ---------------------------------------------------- Top doctors (none listed yet: no empty section) */}
+        {topDoctors.length > 0 && <Div className="mt-7">
           <SectionHeader
-            title="Top doctors for you"
-            subtitle={LIVE ? 'Highest rated on KDC+' : 'Based on your care history'}
+            title={anyNearby ? 'Doctors near you' : 'Top doctors for you'}
+            subtitle={anyNearby ? `Closest first, in and around ${patient.area || patient.city}` : LIVE ? 'Highest rated on KDC+' : 'Based on your care history'}
             action="See all"
             onAction={() => {
               useDiscovery.getState().showAll()
@@ -438,11 +458,11 @@ export function HomeScreen() {
             className="pb-3"
           />
           <HScroll>
-            {doctors.slice(0, 4).map((d) => (
+            {topDoctors.map((d) => (
               <DoctorCard key={d.id} doctor={d} compact onView={() => openDoctor(d.id)} />
             ))}
           </HScroll>
-        </Div>
+        </Div>}
 
         {/* ------------------------------------------------------ Assurance */}
         <Div className="mt-7 px-5">

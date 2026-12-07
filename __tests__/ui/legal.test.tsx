@@ -1,6 +1,6 @@
 /**
- * Live: Settings → Legal opens the pages published in Admin → Content (GET /public/pages/:slug),
- * not a fixed "Last updated" toast. The http layer is mocked: no backend is needed.
+ * Settings → Legal opens the official pages on kdcplus.com. The in-app legal screen (pages published in
+ * Admin → Content) is still tested here. The http layer is mocked: no backend is needed.
  */
 import React from 'react'
 
@@ -54,14 +54,18 @@ describe('Legal pages (live)', () => {
     expect(textOf(r.root)).toContain('Couldn’t load this page')
   })
 
-  it('Settings opens each page by slug', async () => {
+  it('Settings opens the official pages on kdcplus.com', async () => {
+    const { Linking } = require('react-native')
+    const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(true)
     get.mockResolvedValue([])
     const r = await render(<SettingsScreen />)
-    await press(r.root, 'Terms of Service')
-    expect(nav.navigate).toHaveBeenCalledWith('legal', { params: { slug: 'terms' } })
+    await press(r.root, 'Terms & Conditions')
+    expect(open).toHaveBeenLastCalledWith('https://kdcplus.com/terms')
     await press(r.root, 'Privacy Policy')
-    expect(nav.navigate).toHaveBeenCalledWith('legal', { params: { slug: 'privacy-policy' } })
+    expect(open).toHaveBeenLastCalledWith('https://kdcplus.com/privacy-policy')
     await press(r.root, 'Cancellation & Refund Policy')
-    expect(nav.navigate).toHaveBeenCalledWith('legal', { params: { slug: 'refund-policy' } })
+    expect(open).toHaveBeenLastCalledWith('https://kdcplus.com/refund-policy')
+    expect(nav.navigate).not.toHaveBeenCalledWith('legal', expect.anything())
+    open.mockRestore()
   })
 })

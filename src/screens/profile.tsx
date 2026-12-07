@@ -28,6 +28,7 @@ import { useSettings, type Toggles } from '../store/settings'
 import { getDoctor, useCatalog } from '../store/catalog'
 import { upcomingOf, useAppointments } from '../store/appointments'
 import { showToast } from '../store/toast'
+import { openLegal } from '../domain/legal'
 import { logout } from '../store/reset'
 import { useHelpSearch } from '../hooks/queries'
 import { useQuery } from '@tanstack/react-query'
@@ -35,6 +36,7 @@ import { LIVE } from '../services/config'
 import { errorMessage } from '../services/errors'
 import { notificationRoute } from '../services/live/notifications'
 import { deleteAccount, requestDeletionCode } from '../services/live/account'
+import { useCountdown } from '../hooks/useCountdown'
 import { loadRecordCounts } from '../services/live/records'
 import { createTicket, loadTicketCategories } from '../services/live/support'
 import { filePaths, openFileOrToast } from '../flows/files'
@@ -667,6 +669,8 @@ export function SettingsScreen() {
   const settings = useSettings()
   const [confirm, setConfirm] = React.useState<'logout' | 'delete' | null>(null)
   const [deleting, setDeleting] = React.useState(false)
+  /* Live: the code's length and resend wait, as the server sent them. */
+  const [deletionCode, setDeletionCode] = React.useState<DeletionCodeSent | null>(null)
   const signOut = () => {
     logout()
     nav.resetTo('login')
@@ -675,7 +679,7 @@ export function SettingsScreen() {
     if (confirm === 'delete' && LIVE) {
       // Live: the server sends a confirmation code by SMS before anything is erased.
       try {
-        await requestDeletionCode()
+        setDeletionCode(await requestDeletionCode())
         setConfirm(null)
         setDeleting(true)
       } catch (e) {
@@ -718,11 +722,14 @@ export function SettingsScreen() {
         <Div>
           <SectionHeader title="Legal" className="!px-0 pb-2.5" />
           <Group>
-            {/* Live: the pages published in Admin → Content (GET /public/pages/:slug). */}
-            <ListRow icon={<FileCheck className="h-[16px] w-[16px]" strokeWidth={2.1} />} title="Terms of Service" onClick={() => (LIVE ? nav.navigate('legal', { params: { slug: 'terms' } }) : showToast('Terms of Service', 'info', 'Last updated 1 Jan 2026'))} />
-            <ListRow icon={<ShieldCheck className="h-[16px] w-[16px]" strokeWidth={2.1} />} title="Privacy Policy" onClick={() => (LIVE ? nav.navigate('legal', { params: { slug: 'privacy-policy' } }) : showToast('Privacy Policy', 'info', 'Last updated 1 Jan 2026'))} />
-            {LIVE ? <ListRow icon={<FileText className="h-[16px] w-[16px]" strokeWidth={2.1} />} title="Cancellation & Refund Policy" onClick={() => nav.navigate('legal', { params: { slug: 'refund-policy' } })} /> : null}
-            <ListRow icon={<FileText className="h-[16px] w-[16px]" strokeWidth={2.1} />} title="Licences and attributions" last onClick={() => showToast('Open-source licences', 'info')} />
+            {/* The official pages on kdcplus.com, opened in the browser (src/domain/legal.ts). */}
+            <ListRow icon={<FileCheck className="h-[16px] w-[16px]" strokeWidth={2.1} />} title="Terms & Conditions" onClick={() => openLegal('terms')} />
+            <ListRow icon={<ShieldCheck className="h-[16px] w-[16px]" strokeWidth={2.1} />} title="Privacy Policy" onClick={() => openLegal('privacy')} />
+            <ListRow icon={<FileText className="h-[16px] w-[16px]" strokeWidth={2.1} />} title="Cancellation & Refund Policy" last={LIVE} onClick={() => openLegal('refund')} />
+            {/* Live: there's no licences page yet. */}
+            {!LIVE && (
+              <ListRow icon={<FileText className="h-[16px] w-[16px]" strokeWidth={2.1} />} title="Licences and attributions" last onClick={() => showToast('Open-source licences', 'info')} />
+            )}
           </Group>
         </Div>
 
@@ -783,6 +790,7 @@ export function SettingsScreen() {
         <DeleteAccountSheet
           visible={deleting}
           mobile={patient.mobileMasked}
+          sent={deletionCode}
           onClose={() => setDeleting(false)}
           onDeleted={() => {
             setDeleting(false)
@@ -795,17 +803,44 @@ export function SettingsScreen() {
   )
 }
 
+type DeletionCodeSent = Awaited<ReturnType<typeof requestDeletionCode>>
+
+/** A usable code length from the server; 6 when it sent none. */
+export const deletionCodeLength = (sent: Partial<DeletionCodeSent> | null | undefined) =>
+  sent && Number.isInteger(sent.codeLength) && sent.codeLength! >= 4 && sent.codeLength! <= 8 ? sent.codeLength! : 6
+
+const waitClock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
+
 /** Live: the SMS code that confirms deleting the account. */
-function DeleteAccountSheet({ visible, mobile, onClose, onDeleted }: { visible: boolean; mobile: string; onClose: () => void; onDeleted: () => void }) {
+export function DeleteAccountSheet({
+  visible,
+  mobile,
+  sent,
+  onClose,
+  onDeleted,
+}: {
+  visible: boolean
+  mobile: string
+  sent: DeletionCodeSent | null
+  onClose: () => void
+  onDeleted: () => void
+}) {
   const [code, setCode] = React.useState('')
   const [error, setError] = React.useState<string | undefined>()
   const [busy, setBusy] = React.useState(false)
+  const [resending, setResending] = React.useState(false)
+  const [lastSent, setLastSent] = React.useState(sent)
+  const length = deletionCodeLength(lastSent)
+  const { remaining, restart } = useCountdown(sent?.resendAfterSeconds ?? 0)
   React.useEffect(() => {
     if (visible) {
       setCode('')
       setError(undefined)
+      setLastSent(sent)
+      restart(Math.max(0, sent?.resendAfterSeconds ?? 0))
     }
-  }, [visible])
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reset only when the sheet opens or a new code is sent
+  }, [visible, sent])
   const submit = async () => {
     setBusy(true)
     setError(undefined)
@@ -818,6 +853,22 @@ function DeleteAccountSheet({ visible, mobile, onClose, onDeleted }: { visible: 
       setBusy(false)
     }
   }
+  const resend = async () => {
+    if (resending || remaining > 0) return
+    setResending(true)
+    setError(undefined)
+    setCode('')
+    try {
+      const next = await requestDeletionCode()
+      setLastSent(next)
+      restart(Math.max(0, next.resendAfterSeconds ?? 0))
+      showToast('A new code is on its way')
+    } catch (e) {
+      showToast(errorMessage(e, 'Could not send the confirmation code.'), 'critical')
+    } finally {
+      setResending(false)
+    }
+  }
   return (
     <SheetModal
       visible={visible}
@@ -825,7 +876,7 @@ function DeleteAccountSheet({ visible, mobile, onClose, onDeleted }: { visible: 
       title="Confirm account deletion"
       footer={
         <Div className="gap-2.5">
-          <Button variant="danger" loading={busy} disabled={code.length !== 6} onClick={submit}>
+          <Button variant="danger" loading={busy} disabled={code.length !== length} onClick={submit}>
             Delete my account
           </Button>
           <Button variant="tertiary" onClick={onClose}>
@@ -835,10 +886,28 @@ function DeleteAccountSheet({ visible, mobile, onClose, onDeleted }: { visible: 
       }
     >
       <Div className="gap-4 pb-2">
-        <P className="text-body leading-[22px] text-ink-600">Enter the 6-digit code we sent to {mobile}.</P>
+        <P className="text-body leading-[22px] text-ink-600">Enter the {length}-digit code we sent to {mobile}.</P>
         <Field error={error}>
-          <OtpInput value={code} error={Boolean(error)} onChange={setCode} />
+          <OtpInput length={length} value={code} error={Boolean(error)} onChange={(v) => setCode(v.slice(0, length))} />
         </Field>
+        <Div className="flex-row items-center justify-between">
+          <Span className="text-body-sm text-ink-400">
+            {remaining > 0 ? (
+              <>
+                Resend code in <Span className="font-bold tabular-nums text-ink-800">{waitClock(remaining)}</Span>
+              </>
+            ) : (
+              'Didn’t get the code?'
+            )}
+          </Span>
+          <Btn
+            onPress={resend}
+            disabled={remaining > 0 || resending}
+            className={`text-body-sm font-bold ${remaining > 0 || resending ? 'text-ink-300' : 'text-brand-600'}`}
+          >
+            Resend code
+          </Btn>
+        </Div>
       </Div>
     </SheetModal>
   )

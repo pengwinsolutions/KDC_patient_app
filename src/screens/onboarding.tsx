@@ -6,7 +6,6 @@ import { Controller, useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import {
   Video,
-  Phone,
   Building2,
   Lock,
   ShieldCheck,
@@ -54,7 +53,11 @@ import { logout } from '../store/reset'
 import { ageFromDob, useProfile } from '../store/profile'
 import { useCountdown } from '../hooks/useCountdown'
 import { showToast } from '../store/toast'
+import { openLegal } from '../domain/legal'
 import { pickPhoto } from '../flows/photo'
+import { MOBILE_NETWORKS } from '../domain/mobileNetwork'
+import { OTHER_CITY, STATES, cityOf, cityOptions, placeFields } from '../domain/cities'
+import { areaFields, areaOf, areaOptions, OTHER_AREA } from '../domain/areas'
 
 /* ===================================================== 01 — Splash ======== */
 
@@ -263,7 +266,6 @@ export function Onboarding1() {
 export function Onboarding2() {
   const modes = [
     { Icon: Video, label: 'Video consultation', sub: 'See your doctor face to face' },
-    { Icon: Phone, label: 'Audio consultation', sub: 'A private call, even on low data' },
     { Icon: Building2, label: 'In-person consultation', sub: 'Book a visit at the clinic' },
   ]
   return (
@@ -445,8 +447,8 @@ export function LoginScreen() {
           </Div>
           <P className="mt-4 px-2 text-center text-caption leading-[17px] text-ink-400">
             Your number is used only to verify you and to send appointment updates. By continuing you agree to our{' '}
-            <Span className="font-semibold text-ink-600">Terms</Span> and{' '}
-            <Span className="font-semibold text-ink-600">Privacy Policy</Span>.
+            <Span className="font-semibold text-ink-600 underline" accessibilityRole="link" onPress={() => openLegal('terms')}>Terms & Conditions</Span> and{' '}
+            <Span className="font-semibold text-ink-600 underline" accessibilityRole="link" onPress={() => openLegal('privacy')}>Privacy Policy</Span>.
           </P>
         </Div>
       </Div>
@@ -621,6 +623,9 @@ export function ProfileSetupScreen() {
       gender: profile.gender,
       email: profile.email,
       bloodGroup: profile.bloodGroup,
+      mobileNetwork: profile.mobileNetwork ?? '',
+      ...placeFields(profile.state, profile.city),
+      ...areaFields(profile.city, profile.area),
       consent: !LIVE || !registering,
     },
   })
@@ -637,7 +642,7 @@ export function ProfileSetupScreen() {
   }, [registering, step])
 
   const next = async () => {
-    if (step === 1 && !(await trigger(['name', 'dob', 'gender']))) return
+    if (step === 1 && !(await trigger(['name', 'dob', 'gender', 'mobileNetwork', 'state', 'city', 'cityOther', 'area', 'areaOther']))) return
     if (step === 2 && !(await trigger(['email']))) return
     setStep((s) => (s < 3 ? ((s + 1) as 2 | 3) : s))
   }
@@ -647,7 +652,7 @@ export function ProfileSetupScreen() {
       if (LIVE) {
         const firstSave = registering
         try {
-          await saveProfile({ name: form.name, dob: form.dob, gender: form.gender, email: form.email, bloodGroup: form.bloodGroup }, firstSave)
+          await saveProfile({ name: form.name, dob: form.dob, gender: form.gender, email: form.email, bloodGroup: form.bloodGroup, mobileNetwork: form.mobileNetwork, state: form.state, city: cityOf(form), area: areaOf(form) }, firstSave)
           if (firstSave) await syncAll()
         } catch (e) {
           showToast(errorMessage(e, 'We could not save your profile. Please try again.'), 'critical')
@@ -669,6 +674,10 @@ export function ProfileSetupScreen() {
         gender: form.gender,
         email: form.email,
         bloodGroup: form.bloodGroup,
+        mobileNetwork: form.mobileNetwork,
+        state: form.state,
+        city: cityOf(form),
+        area: areaOf(form),
         photo: photo ?? profile.photo,
       })
       useProfile.getState().setProfile(saved)
@@ -684,7 +693,7 @@ export function ProfileSetupScreen() {
     // A field on an earlier step is wrong: go back to it.
     (errors) => {
       if (!registering) return
-      if (errors.name || errors.dob || errors.gender) setStep(1)
+      if (errors.name || errors.dob || errors.gender || errors.mobileNetwork || errors.state || errors.city || errors.cityOther || errors.area || errors.areaOther) setStep(1)
       else if (errors.email) setStep(2)
     },
   )
@@ -696,6 +705,73 @@ export function ProfileSetupScreen() {
         <FormDate control={control} name="dob" label="Date of birth" required />
         <FormSelect control={control} name="gender" label="Gender" required options={['Male', 'Female', 'Other']} />
       </Div>
+      <FormSelect
+        control={control}
+        name="mobileNetwork"
+        label="Mobile network"
+        required
+        placeholder="Select your network"
+        hint="The network of the number you signed in with, so our codes and updates reach you"
+        options={[...MOBILE_NETWORKS]}
+      />
+      <FormSelect
+        control={control}
+        name="state"
+        label="State"
+        required
+        searchable
+        placeholder="Select your state"
+        hint="Where you live, so we show doctors, pharmacies and labs near you"
+        options={STATES}
+        // A city from the old state doesn't belong to the new one.
+        onPicked={(s) => {
+          if (watch('city') && watch('city') !== OTHER_CITY && !cityOptions(s).includes(watch('city'))) {
+            setValue('city', '')
+            setValue('area', '')
+          }
+        }}
+      />
+      <FormSelect
+        control={control}
+        name="city"
+        label="City"
+        required
+        searchable
+        disabled={!watch('state')}
+        placeholder={watch('state') ? 'Select your city' : 'Select your state first'}
+        options={cityOptions(watch('state'))}
+        // Areas belong to a city: a new city starts with none picked.
+        onPicked={(c) => {
+          if (c !== watch('city')) {
+            setValue('area', '')
+            setValue('areaOther', '')
+          }
+        }}
+      />
+      {watch('city') === OTHER_CITY && <FormInput control={control} name="cityOther" label="Your city" required placeholder="Type your city or town" />}
+      {areaOptions(cityOf({ city: watch('city'), cityOther: watch('cityOther') })).length ? (
+        <FormSelect
+          control={control}
+          name="area"
+          label="Area"
+          required
+          searchable
+          placeholder="Select your area"
+          hint="We show the doctors closest to you first"
+          options={areaOptions(cityOf({ city: watch('city'), cityOther: watch('cityOther') }))}
+        />
+      ) : (
+        <FormInput
+          control={control}
+          name="area"
+          label="Area"
+          required
+          editable={!!watch('city')}
+          placeholder={watch('city') ? 'Your area or locality' : 'Select your city first'}
+          hint="We show the doctors closest to you first"
+        />
+      )}
+      {watch('area') === OTHER_AREA && <FormInput control={control} name="areaOther" label="Your area" required placeholder="Type your area or locality" />}
     </>
   )
   const healthFields = (
@@ -866,6 +942,8 @@ export function ProfileSetupScreen() {
               <SummaryLine label="Name" value={watch('name')} onEdit={() => setStep(1)} />
               <SummaryLine label="Date of birth" value={watch('dob')} onEdit={() => setStep(1)} />
               <SummaryLine label="Gender" value={watch('gender')} onEdit={() => setStep(1)} />
+              <SummaryLine label="Mobile network" value={watch('mobileNetwork')} onEdit={() => setStep(1)} />
+              <SummaryLine label="Location" value={[areaOf({ area: watch('area'), areaOther: watch('areaOther') }), cityOf({ city: watch('city'), cityOther: watch('cityOther') }), watch('state')].filter(Boolean).join(', ')} onEdit={() => setStep(1)} />
               <SummaryLine label="Blood group" value={watch('bloodGroup') || 'Not added'} onEdit={() => setStep(2)} />
               <SummaryLine label="Email" value={watch('email') || 'Not added'} onEdit={() => setStep(2)} last />
             </Div>

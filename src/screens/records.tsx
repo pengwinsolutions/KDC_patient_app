@@ -14,6 +14,9 @@ import {
   UserPlus,
   Lock,
   Filter,
+  Camera,
+  Image as ImageIcon,
+  Trash2,
 } from '../components/primitives/icons'
 import { Screen, DEVICE } from '../components/ui/Screen'
 import { ScreenHeader, LargeHeader, HScroll } from '../components/ui/Nav'
@@ -26,6 +29,7 @@ import {
   StatusBadge,
   MetaChip,
   FilterChip,
+  ProgressBar,
 } from '../components/ui/Display'
 import { Banner, Modal, Skeleton, StateBlock } from '../components/ui/Feedback'
 import { Loader } from '../components/ui/Loader'
@@ -38,10 +42,14 @@ import { pickPhoto } from '../flows/photo'
 import { openDocument } from '../flows/files'
 import { familySchema, formatMobile, normalizeMobile, type FamilyForm } from '../validation/schemas'
 import type { FamilyMember, TimelineEvent } from '../types'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { LIVE } from '../services/config'
 import { errorMessage } from '../services/errors'
-import { loadRecordCounts, loadTimeline } from '../services/live/records'
+import { addDocument, deleteDocument, loadDocuments, loadRecordCounts, loadTimeline, type DocumentRow } from '../services/live/records'
+import { services } from '../services'
+import type { PickResult } from '../services/documents'
+import { ApiErrorBody } from './states'
+import { atToDay } from '../services/live/map'
 
 const TL_ICON = { consultation: Video, followup: CalendarClock, prescription: FileText, report: FlaskConical, lab: FlaskConical, pharmacy: Pill } as const
 
@@ -77,7 +85,8 @@ const CATEGORIES = [
   { id: 'rx', label: 'Prescriptions', Icon: FileText, key: 'prescriptions', screen: 'prescription-history', tint: 'bg-brand-50', color: 'text-brand-600' },
   { id: 'lab', label: 'Lab Reports', Icon: FlaskConical, key: 'reports', screen: 'lab-reports', tint: 'bg-vital-50', color: 'text-vital-600' },
   { id: 'consult', label: 'Consultations', Icon: Video, key: 'consultations', screen: 'appointments', tint: 'bg-caution-50', color: 'text-caution-600' },
-  { id: 'doc', label: 'Documents', Icon: FolderOpen, key: 'documents', screen: 'rx-upload', tint: 'bg-ink-50', color: 'text-ink-600' },
+  /* Live: the patient's own uploaded documents; demo keeps the blueprint's upload screen. */
+  { id: 'doc', label: 'Documents', Icon: FolderOpen, key: 'documents', screen: LIVE ? 'documents' : 'rx-upload', tint: 'bg-ink-50', color: 'text-ink-600' },
 ] as const
 
 const RECENT_RECORDS = [
@@ -113,7 +122,12 @@ export function RecordsScreen() {
             <P className="text-title-lg text-ink-900">Medical records</P>
             <P className="mt-1 text-body text-ink-500">Everything from your care, in one place.</P>
           </Div>
-          <IconButton size={40} label="Add record" tone="brand" onClick={() => nav.navigate('rx-upload')}>
+          <IconButton
+            size={40}
+            label="Add record"
+            tone="brand"
+            onClick={() => (LIVE ? nav.navigate('documents', { params: { memberId: selectedId } }) : nav.navigate('rx-upload'))}
+          >
             <Plus className="h-[19px] w-[19px]" strokeWidth={2.4} />
           </IconButton>
         </Div>
@@ -143,7 +157,7 @@ export function RecordsScreen() {
           {CATEGORIES.map((c) => (
             <Btn
               key={c.id}
-              onPress={() => nav.navigate(c.screen)}
+              onPress={() => nav.navigate(c.screen, c.screen === 'documents' ? { params: { memberId: selectedId } } : undefined)}
               className="tap  flex-col items-start rounded-card bg-white p-4 text-left shadow-tile"
             >
               <Span className={`flex-col h-[42px] w-[42px] items-center justify-center rounded-tile ${c.tint}`}>
@@ -224,6 +238,157 @@ export function RecordsScreen() {
           />
         </Div>
       </Div>
+    </Screen>
+  )
+}
+
+/* ============================================= 44a — Documents ============ */
+
+const DOC_KINDS: { id: DocumentRow['kind']; label: string }[] = [
+  { id: 'report', label: 'Report' },
+  { id: 'prescription', label: 'Prescription' },
+  { id: 'other', label: 'Other' },
+]
+
+/** Live: documents the patient uploaded (scans, outside reports): list, add, open and delete. */
+export function DocumentsScreen() {
+  const nav = useNav()
+  const memberId: string | undefined = nav.params.memberId || undefined
+  const client = useQueryClient()
+  const docs = useQuery({ queryKey: ['documents', memberId ?? ''], queryFn: () => loadDocuments(memberId), enabled: LIVE })
+  const [kind, setKind] = React.useState<DocumentRow['kind']>('report')
+  const [progress, setProgress] = React.useState<number | null>(null)
+  const [deleting, setDeleting] = React.useState<DocumentRow | null>(null)
+  const changed = () => {
+    void docs.refetch()
+    void client.invalidateQueries({ queryKey: ['record-counts'] })
+    void client.invalidateQueries({ queryKey: ['timeline-recent'] })
+  }
+  const receive = async (result: PickResult) => {
+    if (result.status === 'denied') return showToast('Allow camera and photo access in Settings', 'caution')
+    if (result.status === 'error') return showToast(result.message, 'critical')
+    if (result.status !== 'picked') return
+    if (!LIVE) return showToast('Document added', 'success', result.file.name)
+    setProgress(0)
+    try {
+      const title = result.file.name.replace(/\.[^.]+$/, '') || 'Document'
+      await addDocument(result.file, { kind, title, memberId }, setProgress)
+      showToast('Document added', 'success', result.file.name)
+      changed()
+    } catch (e) {
+      showToast(errorMessage(e, 'We couldn’t upload this document. Please try again.'), 'critical')
+    } finally {
+      setProgress(null)
+    }
+  }
+  const remove = async (d: DocumentRow) => {
+    setDeleting(null)
+    try {
+      await deleteDocument(d.id)
+      showToast('Document deleted', 'success', d.title)
+      changed()
+    } catch (e) {
+      showToast(errorMessage(e, 'We couldn’t delete this document. Please try again.'), 'critical')
+    }
+  }
+  const rows = docs.data?.rows ?? []
+  const busy = progress !== null
+  const sources = [
+    { Icon: Camera, title: 'Take a photo', pick: services.documents.pickFromCamera },
+    { Icon: ImageIcon, title: 'Choose from gallery', pick: services.documents.pickFromGallery },
+  ]
+
+  return (
+    <Screen background="bg-canvas" onRefresh={LIVE ? () => docs.refetch() : undefined}>
+      <ScreenHeader title="Documents" />
+      <Div className="flex-1 px-5 pb-[40px] pt-4">
+        <P className="mb-2.5 text-caption font-bold uppercase tracking-[.08em] text-ink-400">Add a document</P>
+        <HScroll gap={8} className="pb-3">
+          {DOC_KINDS.map((k) => (
+            <FilterChip key={k.id} active={kind === k.id} onClick={() => setKind(k.id)}>
+              {k.label}
+            </FilterChip>
+          ))}
+        </HScroll>
+        <Div className="gap-2.5">
+          {sources.map((src) => (
+            <Btn
+              key={src.title}
+              disabled={busy}
+              onPress={async () => receive(await src.pick())}
+              className="tap flex-row w-full items-center gap-3.5 rounded-card bg-white p-4 text-left shadow-tile"
+            >
+              <Span className="flex-col h-[40px] w-[40px] shrink-0 items-center justify-center rounded-tile bg-brand-50">
+                <src.Icon className="h-[18px] w-[18px] text-brand-600" strokeWidth={2} />
+              </Span>
+              <P className="min-w-0 flex-1 text-title-sm text-ink-900">{src.title}</P>
+              <ChevronRight className="h-[18px] w-[18px] shrink-0 text-ink-300" />
+            </Btn>
+          ))}
+        </Div>
+        {busy && (
+          <Div className="mt-3">
+            <P className="mb-1.5 text-caption text-ink-400">Uploading {Math.round(progress)}%</P>
+            <ProgressBar pct={progress} />
+          </Div>
+        )}
+
+        <SectionHeader title={LIVE && docs.data ? `Your documents (${docs.data.total})` : 'Your documents'} className="!px-0 pb-2.5 pt-6" />
+        {LIVE && docs.isError ? (
+          <ApiErrorBody error={docs.error} onRetry={() => void docs.refetch()} />
+        ) : LIVE && docs.isPending ? (
+          <Skeleton className="h-[72px] w-full" rounded={20} />
+        ) : rows.length ? (
+          <Div className="gap-2.5">
+            {rows.map((d) => (
+              <Div key={d.id} className="flex-row items-center gap-3 rounded-card bg-white p-3.5 shadow-tile">
+                <Btn onPress={() => void openDocument(d.id)} className="tap flex-row min-w-0 flex-1 items-center gap-3.5 text-left">
+                  <Span className="flex-col h-[40px] w-[40px] shrink-0 items-center justify-center rounded-tile bg-ink-50">
+                    <FileText className="h-[18px] w-[18px] text-ink-500" strokeWidth={2.1} />
+                  </Span>
+                  <Div className="min-w-0 flex-1">
+                    <P className="truncate text-body-lg font-semibold text-ink-900">{d.title}</P>
+                    <P className="truncate text-caption text-ink-400">
+                      {DOC_KINDS.find((k) => k.id === d.kind)?.label ?? 'Other'}
+                      {d.memberName ? ` · ${d.memberName}` : ''} · {atToDay(d.createdAt)}
+                    </P>
+                  </Div>
+                </Btn>
+                <IconButton size={32} label="Delete document" onClick={() => setDeleting(d)}>
+                  <Trash2 className="h-[15px] w-[15px] text-critical-600" strokeWidth={2.2} />
+                </IconButton>
+              </Div>
+            ))}
+          </Div>
+        ) : (
+          <StateBlock
+            compact
+            icon={<FolderOpen className="h-[26px] w-[26px]" strokeWidth={1.9} />}
+            title="No documents yet"
+            body="Add scans of reports, prescriptions or discharge summaries from outside KDC+."
+          />
+        )}
+      </Div>
+
+      {deleting && (
+        <Modal
+          tone="critical"
+          icon={<Trash2 className="h-[26px] w-[26px]" strokeWidth={2} />}
+          title="Delete this document?"
+          body={`“${deleting.title}” will be removed from your records.`}
+          onClose={() => setDeleting(null)}
+          actions={
+            <>
+              <Button variant="danger" onClick={() => void remove(deleting)}>
+                Yes, delete
+              </Button>
+              <Button variant="tertiary" onClick={() => setDeleting(null)}>
+                Keep document
+              </Button>
+            </>
+          }
+        />
+      )}
     </Screen>
   )
 }

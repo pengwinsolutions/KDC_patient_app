@@ -13,6 +13,8 @@ export interface ReorderResult {
   unavailable: string[]
   /** The prescription has lapsed: medicines were added, but it can't cover prescription-only ones. */
   expired: boolean
+  /** Live: the doctor cancelled it (also counted as expired: it can't cover anything). */
+  cancelled?: boolean
 }
 
 /** What to search the catalogue for: the brand word (first word of the name), then the salt. */
@@ -67,7 +69,8 @@ export async function orderPrescription(doc: PrescriptionDoc, doctorName: string
     const added = found.filter((m): m is Medicine => Boolean(m?.inStock))
     const notFound = items.filter((_, i) => !found[i]).map((p) => p.name)
     const unavailable = items.filter((_, i) => found[i] && !found[i]!.inStock).map((p) => p.name)
-    const expired = doc.active === false
+    const cancelled = doc.cancelled === true
+    const expired = cancelled || doc.active === false
     const ids = [...new Set(added.map((m) => m.id))]
     if (expired) {
       // A lapsed prescription is refused at checkout: add the medicines, but leave the cart's prescription as it is.
@@ -82,7 +85,7 @@ export async function orderPrescription(doc: PrescriptionDoc, doctorName: string
         ...(unavailable.length ? { unavailable } : {}),
       })
     }
-    return { added, notFound, unavailable, expired }
+    return { added, notFound, unavailable, expired, ...(cancelled ? { cancelled } : {}) }
   }
   const { medicines } = useCatalog.getState()
   const added = doc.medicines.map((p) => medicines.find((m) => m.name === p.name)).filter((m): m is Medicine => Boolean(m))
@@ -93,6 +96,7 @@ export async function orderPrescription(doc: PrescriptionDoc, doctorName: string
 /** The one-line summary of a reorder for a toast ("2 of 3 added · Not available: Telma 40"). */
 export function reorderSummary(r: ReorderResult, total: number): { title: string; body?: string; tone: 'success' | 'caution' } {
   const missing = [...r.notFound, ...r.unavailable]
+  if (r.cancelled) return { title: `${r.added.length} of ${total} added`, body: 'This prescription was cancelled by the doctor. Upload a current one for prescription medicines.', tone: 'caution' }
   if (r.expired) return { title: `${r.added.length} of ${total} added`, body: 'This prescription has expired. Upload a current one for prescription medicines.', tone: 'caution' }
   if (!missing.length) return { title: total === 1 ? 'Added to cart' : `All ${total} added to cart`, tone: 'success' }
   return { title: `${r.added.length} of ${total} added`, body: `Not available: ${missing.join(', ')}`, tone: 'caution' }

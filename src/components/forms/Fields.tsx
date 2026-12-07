@@ -41,11 +41,25 @@ export function FormSelect<T extends FieldValues>({
   hint,
   options,
   placeholder,
-}: BaseProps<T> & { options: string[]; placeholder?: string }) {
+  searchable,
+  disabled,
+  onPicked,
+}: BaseProps<T> & { options: string[]; placeholder?: string; searchable?: boolean; disabled?: boolean; /** After a pick, e.g. to reset a dependent field. */ onPicked?: (value: string) => void }) {
   const { field, fieldState } = useController({ control, name })
   return (
     <Field label={label} required={required} hint={hint} error={fieldState.error?.message}>
-      <SelectField value={field.value} placeholder={placeholder} options={options} sheetTitle={label} onChange={field.onChange} />
+      <SelectField
+        value={field.value}
+        placeholder={placeholder}
+        options={options}
+        sheetTitle={label}
+        searchable={searchable}
+        disabled={disabled}
+        onChange={(v) => {
+          field.onChange(v)
+          onPicked?.(v)
+        }}
+      />
     </Field>
   )
 }

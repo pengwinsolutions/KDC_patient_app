@@ -1,6 +1,6 @@
 import { Div, P, Span, SvgBox, SvgRect } from '../components/primitives/index'
 import React from 'react'
-import { Download, Share2, ShoppingCart, Pill, Clock, Stethoscope, FileText } from '../components/primitives/icons'
+import { Download, Share2, ShoppingCart, Pill, Clock, Stethoscope, FileText, XCircle } from '../components/primitives/icons'
 import { Screen, DEVICE } from '../components/ui/Screen'
 import { ScreenHeader } from '../components/ui/Nav'
 import { Button, IconButton, StickyBar } from '../components/ui/Button'
@@ -16,7 +16,7 @@ import { LIVE } from '../services/config'
 import { usePrescriptionDocState } from '../hooks/useCare'
 import { useRxDocs } from '../services/live/prescriptions'
 import { searchPrescriptions } from '../domain/catalogue'
-import { StateBlock } from '../components/ui/Feedback'
+import { Banner, StateBlock } from '../components/ui/Feedback'
 import { Loader } from '../components/ui/Loader'
 
 /* ============================================== 26 — Prescription doc ===== */
@@ -75,6 +75,16 @@ export function PrescriptionScreen() {
       />
 
       <Div className="flex-1 px-4 pb-[130px] pt-4">
+        {LIVE && prescription.cancelled && (
+          <Div className="mb-3">
+            <Banner
+              tone="critical"
+              icon={<XCircle className="h-[16px] w-[16px]" strokeWidth={2.2} />}
+              title="This prescription was cancelled"
+              body={prescription.cancelReason ? `Your doctor cancelled it: ${prescription.cancelReason}` : 'Your doctor cancelled it. Don’t use it for medicines.'}
+            />
+          </Div>
+        )}
         {/* The document itself — deliberately paper-like, one surface, no nesting */}
         <Div className="overflow-hidden rounded-card bg-white shadow-card">
           {/* Letterhead */}

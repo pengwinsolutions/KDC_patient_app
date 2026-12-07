@@ -107,6 +107,7 @@ describe('auth', () => {
 
   it('completes the profile and goes home', async () => {
     useSession.getState().signIn('tok', '9849042187')
+    useProfile.getState().setProfile({ ...useProfile.getState().profile, mobileNetwork: 'Jio', city: 'Hyderabad', area: 'Miyapur' })
     const r = await render(<ProfileSetupScreen />)
     // Step by step: about you → health (optional) → review and consent.
     await press(r.root, 'Continue')
@@ -119,13 +120,29 @@ describe('auth', () => {
   })
 
   it('shows inline errors on an invalid profile', async () => {
+    useProfile.getState().setProfile({ ...useProfile.getState().profile, mobileNetwork: '', state: '', city: '' })
     const r = await render(<ProfileSetupScreen />)
     // Each step checks its own fields before moving on.
     await type(r.root, 'As per government ID', 'A')
     await press(r.root, 'Continue')
     expect(textOf(r.root)).toContain('Enter the full name')
     expect(textOf(r.root)).toContain('About you')
+    // The mobile network is asked on the first step too.
+    expect(textOf(r.root)).toContain('Select your mobile network')
+    expect(textOf(r.root)).toContain('Select your state')
+    // The city waits for the state.
+    expect(textOf(r.root)).toContain('Select your state first')
     await type(r.root, 'As per government ID', 'Asha Sharma')
+    await press(r.root, 'Select your network')
+    await press(r.root, 'Airtel')
+    // State first, then a city in it; an unlisted one is typed in.
+    await press(r.root, 'Select your state')
+    await press(r.root, 'Telangana')
+    await press(r.root, 'Select your city')
+    await press(r.root, 'Other city')
+    await type(r.root, 'Type your city or town', 'Siddipet')
+    // A city whose areas aren't listed: the area is typed.
+    await type(r.root, 'Your area or locality', 'Prashanth Nagar')
     await press(r.root, 'Continue')
     await type(r.root, 'you@example.com', 'broken')
     await press(r.root, 'Continue')

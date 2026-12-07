@@ -1493,7 +1493,7 @@ function LiveLabReportScreen() {
       </Div>
 
       <StickyBar>
-        <Button onClick={() => nav.navigate('doctor-list', { tab: 'doctors' })}>Share with Doctor</Button>
+        <Button onClick={() => nav.navigate('doctor-list', { tab: 'doctors' })}>Consult a doctor</Button>
       </StickyBar>
     </Screen>
   )
@@ -1775,7 +1775,7 @@ export function LabReportsScreen() {
                     key={r.id}
                     onPress={() =>
                       r.status === 'processing'
-                        ? nav.navigate('st-report-pending')
+                        ? nav.navigate('st-report-pending', { params: { id: r.id } })
                         : nav.navigate('lab-report', { params: { id: r.id } })
                     }
                     className="tap flex-row w-full items-start gap-3.5 rounded-tile bg-white p-3.5 text-left shadow-tile"

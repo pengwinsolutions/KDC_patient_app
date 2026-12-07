@@ -1,5 +1,7 @@
 import { Btn, Div, Img, P, Span } from '../primitives/index'
 import React from 'react'
+import { LIVE } from '../../services/config'
+import { isOverdue } from '../../store/appointments'
 import {
   Video,
   Phone,
@@ -81,6 +83,11 @@ export function DoctorCard({
               <Span className="text-caption text-ink-300">·</Span>
               <Span className="text-caption text-ink-400">{doctor.experience} yrs</Span>
             </Div>
+            {doctor.nearby || doctor.inArea ? (
+              <Span className="mt-1 flex-row items-center gap-1 text-caption font-semibold text-vital-700">
+                <MapPin className="h-[11px] w-[11px] text-vital-700" /> {doctor.distanceKm ? `${doctor.distanceKm} km away` : 'Near you'}
+              </Span>
+            ) : null}
           </Div>
         </Div>
         <Div className={`mt-3 flex-row items-center justify-between border-t pt-2.5 ${doctor.apollo ? 'border-gold-200' : 'border-ink-100'}`}>
@@ -115,16 +122,18 @@ export function DoctorCard({
       <Div className="mt-3 flex-row flex-wrap gap-1.5">
         <MetaChip>{`${doctor.experience} yrs exp`}</MetaChip>
         <MetaChip>{doctor.languages.slice(0, 2).join(', ')}</MetaChip>
-        {/* Distance only when it's known (the live server has no patient location yet). */}
-        {doctor.distanceKm ? (
-          <MetaChip>
-            <MapPin className="h-[11px] w-[11px]" /> {`${doctor.distanceKm} km`}
+        {/* Where the doctor is: their area and how far, when the patient's area is known. */}
+        {doctor.distanceKm || doctor.nearby || doctor.inArea ? (
+          <MetaChip className={doctor.nearby || doctor.inArea ? 'bg-vital-50 text-vital-700' : ''}>
+            <MapPin className={`h-[11px] w-[11px] ${doctor.nearby || doctor.inArea ? 'text-vital-700' : ''}`} />{' '}
+            {[doctor.locality || doctor.city, doctor.distanceKm ? `${doctor.distanceKm} km` : doctor.inArea ? 'your area' : 'near you'].filter(Boolean).join(' · ')}
           </MetaChip>
         ) : null}
       </Div>
 
       <Div className={`mt-3 flex-row items-center gap-1.5 rounded-chip px-3 py-2 ${doctor.apollo ? 'bg-white ring-1 ring-gold-200' : 'bg-ink-50'}`}>
-        {(['video', 'audio', 'clinic'] as ConsultMode[]).map((m, i) => (
+        {/* Video and in-person (audio consultations are no longer offered); live: only what the doctor offers. */}
+        {(['video', 'clinic'] as ConsultMode[]).filter((m) => !LIVE || !doctor.modes?.length || doctor.modes.includes(m)).map((m, i) => (
           <React.Fragment key={m}>
             {i > 0 && <Span className={`h-[14px] w-px ${doctor.apollo ? 'bg-gold-200' : 'bg-ink-200'}`} />}
             <Span className="flex-row flex-1 items-center justify-center gap-1.5 text-caption text-ink-500">
@@ -282,8 +291,8 @@ export function AppointmentCard({
   return (
     <Card onClick={onClick} elevation="tile" className="p-4">
       <Div className="flex-row items-center justify-between gap-3">
-        <StatusBadge tone={(appointment.paymentRequired ? 'caution' : statusTone) as any} dot>
-          {appointment.paymentRequired ? 'Awaiting payment' : appointment.status === 'in-progress' ? 'In progress' : appointment.status}
+        <StatusBadge tone={(appointment.paymentRequired || isOverdue(appointment) ? 'caution' : statusTone) as any} dot>
+          {appointment.paymentRequired ? 'Awaiting payment' : isOverdue(appointment) ? 'Not completed' : appointment.status === 'in-progress' ? 'In progress' : appointment.status}
         </StatusBadge>
         <Span className="text-caption tabular-nums text-ink-400">{appointment.bookingId}</Span>
       </Div>
@@ -325,7 +334,7 @@ export function PrescriptionCard({
   rx,
   onClick,
 }: {
-  rx: { doctorId: string; date: string; specialty: string; items: number; status: 'active' | 'completed'; rxId: string }
+  rx: { doctorId: string; date: string; specialty: string; items: number; status: 'active' | 'completed' | 'cancelled'; rxId: string }
   onClick?: () => void
 }) {
   const d = getDoctor(rx.doctorId)
@@ -338,7 +347,7 @@ export function PrescriptionCard({
         <Div className="min-w-0 flex-1">
           <Div className="flex-row items-start justify-between gap-2">
             <P className="truncate text-title-sm text-ink-900">{d.name}</P>
-            <StatusBadge tone={rx.status === 'active' ? 'success' : 'neutral'}>{rx.status}</StatusBadge>
+            <StatusBadge tone={rx.status === 'active' ? 'success' : rx.status === 'cancelled' ? 'critical' : 'neutral'}>{rx.status}</StatusBadge>
           </Div>
           <P className="truncate text-body-sm text-ink-500">{rx.specialty}</P>
           <P className="mt-1.5 text-caption text-ink-400">

@@ -48,7 +48,7 @@ const AREA_ICON = {
  * percentage off everything KDC+ charges for — and the arithmetic to prove it.
  */
 
-/** Live: KDC+ Plus members book video, audio and in-person consultations free (Settings → healthcare). */
+/** Live: KDC+ Plus members book video and in-person consultations free (Settings → healthcare). */
 const freeConsults = () => LIVE && memberPerks.freeConsultations
 /** An area's offer for the plan: "Free" (free consultations, or a 100% discount) or "25%". */
 const areaFree = (plan: Plan, area: BenefitArea) => (area === 'consultations' && freeConsults()) || planRate(plan, area) >= 100

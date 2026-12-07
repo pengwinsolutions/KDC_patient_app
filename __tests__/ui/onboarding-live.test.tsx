@@ -126,7 +126,7 @@ describe('sign in', () => {
 describe('profile setup for a new account', () => {
   it('stays on the wizard when Home fails to load after the first save, and finishes on retry', async () => {
     useSession.getState().signIn('tok', '9849042187')
-    useProfile.getState().setProfile({ ...useProfile.getState().profile, name: 'Asha Sharma', dob: '14 Mar 1991', gender: 'Female' })
+    useProfile.getState().setProfile({ ...useProfile.getState().profile, name: 'Asha Sharma', dob: '14 Mar 1991', gender: 'Female', mobileNetwork: 'Vi', state: 'Telangana', city: 'Warangal', area: 'Hanamkonda' })
     // The save marks the profile complete (as GET/PATCH /patient/me do).
     saveProfile.mockImplementation(async () => useSession.setState({ profileComplete: true }))
     syncAll.mockRejectedValueOnce(new ServiceError('unavailable', 'Our servers are not responding.')).mockResolvedValueOnce(undefined)

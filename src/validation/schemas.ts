@@ -57,7 +57,27 @@ export const profileSchema = z.object({
   gender: z.string().min(1, 'Select your gender'),
   email: z.union([z.literal(''), z.email('Enter a valid email address')]),
   bloodGroup: z.string(),
+  mobileNetwork: z.string().min(1, 'Select your mobile network'),
+  state: z.string().min(1, 'Select your state'),
+  city: z.string().min(1, 'Select your city'),
+  /** Typed when the city isn't listed ("Other city"). */
+  cityOther: z.string(),
+  /** Picked from the city's areas, or typed (a city whose areas aren't listed). */
+  area: z.string().trim().min(2, 'Select or type your area'),
+  /** Typed when the area isn't listed ("Other area"). */
+  areaOther: z.string(),
   consent: z.boolean().refine(Boolean, 'Your consent is needed to store health information'),
+}).superRefine((v, ctx) => {
+  if (v.area.trim().length > 120) ctx.addIssue({ code: 'custom', path: ['area'], message: 'Keep it under 120 characters' })
+  if (v.area === 'Other area') {
+    const area = v.areaOther.trim()
+    if (area.length < 2) ctx.addIssue({ code: 'custom', path: ['areaOther'], message: 'Enter your area' })
+    else if (area.length > 120) ctx.addIssue({ code: 'custom', path: ['areaOther'], message: 'Keep it under 120 characters' })
+  }
+  if (v.city !== 'Other city') return
+  const name = v.cityOther.trim()
+  if (name.length < 2) ctx.addIssue({ code: 'custom', path: ['cityOther'], message: 'Enter your city' })
+  else if (name.length > 80 || !/^[\p{L} .'-]+$/u.test(name)) ctx.addIssue({ code: 'custom', path: ['cityOther'], message: 'Use letters only' })
 })
 export type ProfileForm = z.infer<typeof profileSchema>
 

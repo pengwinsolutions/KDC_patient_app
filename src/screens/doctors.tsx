@@ -24,7 +24,12 @@ import {
   ThumbsUp,
   ChevronRight,
   Building2,
+  Activity,
+  FlaskConical,
+  HeartPulse,
+  Pill,
 } from '../components/primitives/icons'
+import { DEPARTMENTS } from '../domain/departments'
 import { Screen, DEVICE } from '../components/ui/Screen'
 import { Deferred } from '../components/ui/Deferred'
 import { ScreenHeader, BottomNav, HScroll } from '../components/ui/Nav'
@@ -53,6 +58,8 @@ import { useBooking, useSelectedDoctor } from '../store/booking'
 import { showToast } from '../store/toast'
 import { usePricing } from '../hooks/usePricing'
 import { useDoctorSearch } from '../hooks/queries'
+import { useProfile } from '../store/profile'
+import { groupByPlace } from '../domain/nearby'
 import {
   CONCERN_TO_SPECIALTY,
   FEE_CEILING,
@@ -87,6 +94,10 @@ const SPEC_ICON: Record<string, React.ComponentType<any>> = {
   smile: Smile,
   tooth: Smile,
   droplet: Droplet,
+  activity: Activity,
+  flask: FlaskConical,
+  'heart-pulse': HeartPulse,
+  pill: Pill,
 }
 
 /* ================================================= 10 — Doctor search ===== */
@@ -107,12 +118,36 @@ function useDoctorActions() {
   }
 }
 
+/** Results grouped by place: the patient's city, the rest of their state, then everyone else. */
 function DoctorResults({ doctors }: { doctors: Doctor[] }) {
   const actions = useDoctorActions()
+  const city = useProfile((s) => s.profile.city)
+  const state = useProfile((s) => s.profile.state)
+  const area = useProfile((s) => s.profile.area)
+  const groups = groupByPlace(doctors, { city, state, area })
+  const titled = groups.length > 1 || groups[0]?.key !== 'rest'
+  const nav = useNav()
   return (
     <>
-      {doctors.map((d) => (
-        <DoctorCard key={d.id} doctor={d} onView={() => actions.view(d)} onBook={() => actions.book(d)} />
+      {/* Patients from before the area was asked: one tap to add it. */}
+      {city?.trim() && !area?.trim() ? (
+        <Btn onPress={() => nav.navigate('profile-setup')} className="tap flex-row items-center gap-2 rounded-chip bg-brand-50 px-3 py-2.5">
+          <MapPin className="h-[14px] w-[14px] text-brand-700" />
+          <P className="flex-1 text-caption font-semibold text-brand-700">Add your area to see the doctors closest to you</P>
+        </Btn>
+      ) : null}
+      {city?.trim() && !groups.some((g) => g.key === 'city' || g.key === 'area') ? (
+        <P className="rounded-chip bg-ink-50 px-3 py-2 text-caption text-ink-500">
+          {`No doctors in ${city.trim()} for this search yet. These doctors consult by video, wherever you are.`}
+        </P>
+      ) : null}
+      {groups.map((g) => (
+        <React.Fragment key={g.key}>
+          {titled ? <P className="mt-1.5 text-caption font-semibold uppercase tracking-wide text-ink-400">{g.title}</P> : null}
+          {g.doctors.map((d) => (
+            <DoctorCard key={d.id} doctor={d} onView={() => actions.view(d)} onBook={() => actions.book(d)} />
+          ))}
+        </React.Fragment>
       ))}
     </>
   )
@@ -140,7 +175,8 @@ export function DoctorSearchScreen() {
     nav.navigate('doctor-list')
   }
 
-  const bookable = LIVE ? specialties.filter((s) => s.count > 0) : specialties
+  // Live: the fixed departments (the screen keeps its shape as doctors join), each with the server's doctor count.
+  const bookable = LIVE ? DEPARTMENTS.map((d) => ({ ...d, count: specialties.find((s) => s.id === d.id)?.count ?? 0 })) : specialties
 
   return (
     <Screen background="bg-white" padBottom={false}>
@@ -148,9 +184,7 @@ export function DoctorSearchScreen() {
         <Div className="bg-white px-5 pb-4" style={{ marginTop: -DEVICE.safeTop, paddingTop: DEVICE.safeTop }}>
           <P className="pt-4 text-title-lg text-ink-900">Find a doctor</P>
           <P className="mt-1 text-body text-ink-500">
-            {LIVE
-              ? `${plural(doctors.length, 'verified specialist')} across ${plural(bookable.length, 'department')}.`
-              : '540+ verified specialists across 24 departments.'}
+            {LIVE ? `Verified specialists across ${bookable.length} departments.` : '540+ verified specialists across 24 departments.'}
           </P>
           <Div className="mt-4 flex-row gap-2.5">
             <SearchInput
@@ -216,7 +250,7 @@ export function DoctorSearchScreen() {
         </Div>
         )}
 
-        {/* Specialties: only departments with a doctor to book (an empty one is a dead end). */}
+        {/* Departments: a fixed list on live; one without a doctor yet opens to an empty list that says so. */}
         <Div className="mt-6">
           <SectionHeader title="Browse by specialty" subtitle={LIVE ? plural(bookable.length, 'department') : '24 departments'} className="pb-3" />
           <Div className=" grid-cols-3 gap-2.5 px-5">
@@ -238,7 +272,7 @@ export function DoctorSearchScreen() {
                   <P className="mt-2.5 text-[12px] font-bold leading-[15px] text-ink-900" numberOfLines={2} textBreakStrategy="highQuality" android_hyphenationFrequency="full" style={{ alignSelf: 'stretch', textAlign: 'left', minHeight: 30 }}>
                     {s.name}
                   </P>
-                  <P className="mt-[3px] text-[10.5px] text-ink-400">{plural(s.count, 'doctor')}</P>
+                  <P className={`mt-[3px] text-[10.5px] ${s.count ? 'text-ink-400' : 'text-ink-300'}`}>{s.count ? plural(s.count, 'doctor') : 'Coming soon'}</P>
                 </Btn>
               )
             })}
@@ -450,7 +484,7 @@ export function FiltersSheetScreen() {
           </FilterGroup>
 
           <FilterGroup title="Consultation type">
-            {(['video', 'audio', 'clinic'] as ConsultMode[]).map((m) => (
+            {(['video', 'clinic'] as ConsultMode[]).map((m) => (
               <FilterChip key={m} active={filters.mode === m} onClick={() => toggle('mode', m)} icon={<ModeIcon mode={m} size={13} />}>
                 {MODE[m].label}
               </FilterChip>
@@ -586,6 +620,8 @@ export function DoctorListScreen() {
             body={
               query.text.trim()
                 ? `We couldn’t find a doctor for “${query.text.trim()}”. Try widening the distance or removing a filter.`
+                : query.filters.specialty
+                ? `No ${query.filters.specialty} doctors are available yet. We’re adding specialists every week: check back soon, or consult a General Physician.`
                 : 'No doctors match these filters. Try widening the distance or removing a filter.'
             }
           />
@@ -643,8 +679,8 @@ export function DoctorProfileScreen() {
         { date: 9, dow: 'Thu', slots: 11 },
         { date: 10, dow: 'Fri', slots: 6 },
       ]
-  const fees = (LIVE ? offered : (['video', 'audio', 'clinic'] as ConsultMode[]))
-  const lowest = LIVE ? Math.min(...fees.map((m) => d.fees[m]).filter((f) => f > 0), Infinity) : d.fees.audio
+  const fees = (LIVE ? offered : (['video', 'clinic'] as ConsultMode[]))
+  const lowest = Math.min(...fees.map((m) => d.fees[m]).filter((f) => f > 0), Infinity)
   const fromFee = Number.isFinite(lowest) ? lowest : 0
 
   return (
@@ -802,8 +838,9 @@ export function DoctorProfileScreen() {
         <Div className="mt-6">
           <SectionHeader
             title={`Reviews (${d.reviews.toLocaleString('en-IN')})`}
-            action="See all"
-            onAction={() => showToast('Showing the most recent reviews', 'info')}
+            /* Live: every fetched review is already in the row below. */
+            action={LIVE ? undefined : 'See all'}
+            onAction={LIVE ? undefined : () => showToast('Showing the most recent reviews', 'info')}
             className="pb-3"
           />
           <Div className="px-5">

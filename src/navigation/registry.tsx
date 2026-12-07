@@ -103,6 +103,7 @@ export const SCREENS: ScreenDef[] = [
 
   /* --------------------------------------------------------- Records */
   { id: 'records', code: '44', title: 'Medical Records', section: 'records', Component: Rec.RecordsScreen, note: 'Four record classes, one vault.' },
+  { id: 'documents', code: '44a', title: 'Documents', section: 'records', Component: Rec.DocumentsScreen, note: 'Uploaded scans and outside reports: add, open, delete.' },
   { id: 'health-timeline', code: '45', title: 'Health Timeline', section: 'records', Component: Rec.TimelineScreen, note: 'Every care event in one chronological thread.' },
   { id: 'family', code: '46', title: 'Family Members', section: 'records', Component: Rec.FamilyScreen, note: 'Household care managed from one account.' },
   { id: 'add-family', code: '47', title: 'Add Family Member', section: 'records', Component: Rec.AddFamilyScreen, note: 'Relationship-aware form with clinical basics.' },

@@ -4,6 +4,7 @@ import { services } from '../services'
 import type { DoctorQuery } from '../domain/doctorSearch'
 import type { MedicineQuery, TestQuery } from '../domain/catalogue'
 import { LIVE } from '../services/config'
+import { useProfile } from '../store/profile'
 import { loadMedicine, searchMedicines as liveSearchMedicines } from '../services/live/pharmacy'
 import { loadLabSlots, loadLabsFor, loadTest, searchTests as liveSearchTests } from '../services/live/diagnostics'
 
@@ -23,7 +24,8 @@ export function useDebounced<T>(value: T, ms = SEARCH_DEBOUNCE_MS): T {
 /** Demo: the bundled directory. Live: GET /public/doctors (results merge into the catalogue). */
 export const useDoctorSearch = (query: DoctorQuery, enabled = true) =>
   useQuery({
-    queryKey: ['doctors', query],
+    // The patient's place ranks the results (nearby first): a move refetches.
+    queryKey: ['doctors', query, useProfile((s) => s.profile.city), useProfile((s) => s.profile.state), useProfile((s) => s.profile.area)],
     queryFn: () =>
       LIVE
         ? (require('../services/live/doctors') as typeof import('../services/live/doctors')).searchDoctors(query)

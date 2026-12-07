@@ -48,11 +48,29 @@ describe('otp', () => {
 })
 
 describe('profile', () => {
-  const valid = { name: 'Aarav Sharma', dob: '14 Mar 1991', gender: 'Male', email: 'a@b.co', bloodGroup: 'O+', consent: true }
+  const valid = { name: 'Aarav Sharma', dob: '14 Mar 1991', gender: 'Male', email: 'a@b.co', bloodGroup: 'O+', mobileNetwork: 'Jio', state: 'Telangana', city: 'Hyderabad', cityOther: '', area: 'Miyapur', areaOther: '', consent: true }
 
   it('accepts a complete profile and a blank email', () => {
     expect(profileSchema.safeParse(valid).success).toBe(true)
     expect(profileSchema.safeParse({ ...valid, email: '' }).success).toBe(true)
+  })
+
+  it('asks for the city, and for its name when it is not listed', () => {
+    expect(profileSchema.safeParse({ ...valid, state: '' }).error?.issues[0]?.message).toBe('Select your state')
+    expect(profileSchema.safeParse({ ...valid, city: '' }).error?.issues[0]?.message).toBe('Select your city')
+    expect(profileSchema.safeParse({ ...valid, city: 'Other city', cityOther: ' ' }).error?.issues[0]?.message).toBe('Enter your city')
+    expect(profileSchema.safeParse({ ...valid, city: 'Other city', cityOther: 'Siddipet 2' }).error?.issues[0]?.message).toBe('Use letters only')
+    expect(profileSchema.safeParse({ ...valid, city: 'Other city', cityOther: 'Siddipet' }).success).toBe(true)
+    // The area: picked, or typed when it isn't listed.
+    expect(profileSchema.safeParse({ ...valid, area: '' }).error?.issues[0]?.message).toBe('Select or type your area')
+    expect(profileSchema.safeParse({ ...valid, area: 'Other area', areaOther: '' }).error?.issues[0]?.message).toBe('Enter your area')
+    expect(profileSchema.safeParse({ ...valid, area: 'Other area', areaOther: 'Hafeezpet' }).success).toBe(true)
+  })
+
+  it('asks for the mobile network', () => {
+    const r = profileSchema.safeParse({ ...valid, mobileNetwork: '' })
+    expect(r.success).toBe(false)
+    expect(r.error?.issues[0]?.message).toBe('Select your mobile network')
   })
 
   it('requires consent, a valid email and date', () => {

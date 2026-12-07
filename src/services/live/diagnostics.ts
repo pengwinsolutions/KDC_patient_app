@@ -285,6 +285,7 @@ export function toDiagnosticOrder(b: ApiLabBooking): DiagnosticOrder {
     title: testNames.length > 1 ? `${testNames.length} tests` : testNames[0] ?? '',
     testNames,
     labName: b.lab.name,
+    slotDate: b.slot.date,
     statusLabel: b.stage,
     canCancel: b.canCancel,
     collectionCode: b.collectionCode ?? undefined,

@@ -75,7 +75,34 @@ export const useAppointments = create<AppointmentsState>()(
   ),
 )
 
-export const isUpcoming = (a: Appointment) => a.status === 'confirmed' || a.status === 'in-progress'
+/** A confirmed visit can still be joined this long after its start (the doctor may run late). */
+export const JOIN_GRACE_MINUTES = 60
+
+/** When the visit starts (ms): the server's time, else the date and time shown (IST). */
+export function startMs(a: Appointment): number | null {
+  const t = a.startsAt ? Date.parse(a.startsAt) : NaN
+  if (Number.isFinite(t)) return t
+  const m = /^(\d{1,2}):(\d{2}) (AM|PM)$/.exec(a.time)
+  if (!a.dateIso || !m) return null
+  const h = (Number(m[1]) % 12) + (m[3] === 'PM' ? 12 : 0)
+  const at = Date.parse(`${a.dateIso}T${String(h).padStart(2, '0')}:${m[2]}:00+05:30`)
+  return Number.isFinite(at) ? at : null
+}
+
+/**
+ * Live: still "confirmed" well after its time: nobody closed it (neither joined, or the doctor
+ * hasn't marked it). Not upcoming any more; shown apart until the doctor updates it.
+ */
+export function isOverdue(a: Appointment, now = Date.now()): boolean {
+  if (!LIVE || a.status !== 'confirmed') return false
+  const start = startMs(a)
+  return start !== null && start + JOIN_GRACE_MINUTES * 60_000 < now
+}
+
+export const isUpcoming = (a: Appointment) => (a.status === 'confirmed' || a.status === 'in-progress') && !isOverdue(a)
+
+/** Past visits nobody closed, the latest first. */
+export const overdueOf = (items: Appointment[]) => items.filter((a) => isOverdue(a)).sort(byDateTime).reverse()
 
 export const byDateTime = (a: Appointment, b: Appointment) =>
   a.dateIso.localeCompare(b.dateIso) || toClock(a.time) - toClock(b.time)

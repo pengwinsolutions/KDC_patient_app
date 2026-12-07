@@ -1,5 +1,6 @@
 import { Btn, Div, P, Span } from '../components/primitives/index'
 import React from 'react'
+import { Clipboard } from 'react-native'
 import {
   CalendarClock,
   XCircle,
@@ -14,16 +15,18 @@ import { Screen, DEVICE } from '../components/ui/Screen'
 import { ScreenHeader, BottomNav } from '../components/ui/Nav'
 import { Button, StickyBar } from '../components/ui/Button'
 import { Avatar, Card, KeyValue, Segmented, StatusBadge, Divider, VerifiedMark } from '../components/ui/Display'
-import { Banner, StateBlock } from '../components/ui/Feedback'
+import { Banner, Skeleton, StateBlock } from '../components/ui/Feedback'
 import { AppointmentCard, MODE } from '../components/cards/index'
 import { CancelAppointmentModal } from '../components/forms/AppointmentDialogs'
 import { rupee } from '../domain/money'
 import { useNav } from '../navigation/navigation'
-import { appointmentById, isUpcoming, upcomingOf, useAppointments } from '../store/appointments'
+import { appointmentById, isOverdue, isUpcoming, overdueOf, upcomingOf, useAppointments } from '../store/appointments'
 import { useBooking } from '../store/booking'
 import { getDoctor } from '../store/catalog'
 import { showToast } from '../store/toast'
 import { openInvoiceFor } from '../flows/files'
+import { openDirections } from '../flows/directions'
+import { ApiErrorBody } from './states'
 import { cancellationDeadline, consultMinutes } from '../domain/schedule'
 import type { Appointment } from '../types'
 import { LIVE } from '../services/config'
@@ -77,6 +80,7 @@ export function AppointmentListScreen() {
   const appointments = useAppointments((s) => s.items)
   const [segment, setSegment] = React.useState('upcoming')
   const upcoming = upcomingOf(appointments)
+  const overdue = overdueOf(appointments)
   const completed = appointments.filter((a) => a.status === 'completed')
   const cancelled = appointments.filter((a) => a.status === 'cancelled')
   useLiveAppointmentsRefresh()
@@ -85,7 +89,7 @@ export function AppointmentListScreen() {
     a.paymentRequired
       ? open(a)
       : a.mode === 'clinic'
-      ? showToast('Opening directions', 'info', a.location)
+      ? void openDirections(a.location)
       : nav.navigate('waiting-room', { params: { id: a.id } })
 
   return (
@@ -122,6 +126,19 @@ export function AppointmentListScreen() {
               {upcoming[0].date.startsWith('Today') ? 'Today' : 'Next up'}
             </P>
             <AppointmentCard appointment={upcoming[0]} variant="hero" onClick={() => open(upcoming[0])} onPrimary={() => join(upcoming[0])} />
+          </Div>
+        )}
+
+        {/* Past visits nobody closed: not "upcoming", but not finished either. */}
+        {segment === 'upcoming' && overdue.length > 0 && (
+          <Div>
+            <P className="mb-1 text-caption font-bold uppercase tracking-[.08em] text-ink-400">Past · waiting for an update</P>
+            <P className="mb-2.5 text-caption text-ink-500">The time has passed and these weren’t completed. Your doctor will update them; open one for help.</P>
+            <Div className="gap-2.5">
+              {overdue.map((a) => (
+                <AppointmentCard key={a.id} appointment={a} onClick={() => open(a)} />
+              ))}
+            </Div>
           </Div>
         )}
 
@@ -187,6 +204,7 @@ function statusHeadline(a: Appointment): string {
   if (a.status === 'completed') return 'Consultation completed'
   if (!LIVE) return a.id === 'a1' ? 'Starting in 28 minutes' : 'Scheduled'
   if (a.status === 'in-progress') return 'In progress'
+  if (isOverdue(a)) return 'This visit wasn’t completed'
   if (a.lateMinutes) return `The doctor is running ${a.lateMinutes} minutes late`
   const mins = minutesUntil(a)
   return mins !== null && mins > 0 && mins <= 120 ? `Starting in ${mins} minute${mins === 1 ? '' : 's'}` : 'Scheduled'
@@ -198,9 +216,16 @@ export function AppointmentDetailScreen() {
   const a = appointmentById(items, nav.params.id)
   const id: string | undefined = nav.params.id
   // Live: opened from a notification or an old list, so load its current state from the server.
-  React.useEffect(() => {
-    if (LIVE && id) void useAppointments.getState().complete(id).catch(() => undefined)
+  const [load, setLoad] = React.useState<{ loading: boolean; error?: unknown }>({ loading: LIVE && Boolean(id) })
+  const reload = React.useCallback(() => {
+    if (!LIVE || !id) return
+    setLoad({ loading: true })
+    useAppointments.getState().complete(id).then(
+      () => setLoad({ loading: false }),
+      (error: unknown) => setLoad({ loading: false, error }),
+    )
   }, [id])
+  React.useEffect(reload, [reload])
   const d = getDoctor(a.doctorId)
   const { Icon, verb } = MODE[a.mode]
   const total = a.fee + a.platformFee - a.discount
@@ -223,7 +248,34 @@ export function AppointmentDetailScreen() {
     startReschedule(a.id, d.id, a.mode)
     nav.navigate('select-date')
   }
-  const copyId = () => showToast('Booking ID copied', 'success', a.bookingId)
+  const copyId = () => {
+    try {
+      Clipboard.setString(a.bookingId)
+      showToast('Booking ID copied', 'success', a.bookingId)
+    } catch {
+      showToast('Couldn’t copy the booking ID', 'critical', a.bookingId)
+    }
+  }
+
+  // Live: nothing to show until the appointment has loaded; never the blank placeholder's actions.
+  if (LIVE && !a.id) {
+    return (
+      <Screen background="bg-canvas">
+        <ScreenHeader title="Appointment" />
+        {load.loading || !load.error ? (
+          <Div className="gap-4 px-5 pt-4" testID="appointment-loading">
+            <Skeleton className="h-[72px] w-full" rounded={20} />
+            <Skeleton className="h-[120px] w-full" rounded={16} />
+            <Skeleton className="h-[180px] w-full" rounded={16} />
+          </Div>
+        ) : (
+          <Div className="px-5">
+            <ApiErrorBody error={load.error} onRetry={reload} />
+          </Div>
+        )}
+      </Screen>
+    )
+  }
 
   return (
     <Screen background="bg-canvas" padBottom={false}>
@@ -255,6 +307,18 @@ export function AppointmentDetailScreen() {
           </Div>
         </Div>
 
+        {isOverdue(a) && (
+          <Div className="rounded-card bg-caution-50 p-4 ring-1 ring-inset ring-caution-200">
+            <P className="text-title-sm text-ink-900">What happens now</P>
+            <P className="mt-1 text-body-sm text-ink-600">
+              The appointment time has passed and the consultation didn’t take place. Your doctor will update it. If you paid and couldn’t consult, our team will help with a refund.
+            </P>
+            <Btn onPress={() => nav.navigate('help')} className="tap mt-2.5 self-start">
+              <Span className="text-body-sm font-semibold text-brand-600">Contact support</Span>
+            </Btn>
+          </Div>
+        )}
+
         {/* Live: a slot still held for payment: pay it, or cancel below to release it. */}
         {LIVE && a.paymentRequired && <PayNowCard code={a.id} amount={total} holdExpiresAt={a.holdExpiresAt} what="appointment" />}
 
@@ -277,13 +341,16 @@ export function AppointmentDetailScreen() {
             </Div>
           </Btn>
           <Divider />
-          <Div className=" grid-cols-2 divide-x divide-ink-100">
-            <Btn
-              onPress={() => showToast('Messaging opens once the consultation starts', 'info')}
-              className="tap flex-row items-center justify-center gap-2 py-3 text-body-sm font-semibold text-brand-600"
-            >
-              <MessageSquare className="h-[15px] w-[15px]" strokeWidth={2.2} /> Message
-            </Btn>
+          <Div className={LIVE ? '' : ' grid-cols-2 divide-x divide-ink-100'}>
+            {/* Live: there is no patient–doctor messaging yet. */}
+            {!LIVE && (
+              <Btn
+                onPress={() => showToast('Messaging opens once the consultation starts', 'info')}
+                className="tap flex-row items-center justify-center gap-2 py-3 text-body-sm font-semibold text-brand-600"
+              >
+                <MessageSquare className="h-[15px] w-[15px]" strokeWidth={2.2} /> Message
+              </Btn>
+            )}
             <Btn
               onPress={openDoctor}
               className="tap flex-row items-center justify-center gap-2 py-3 text-body-sm font-semibold text-brand-600"
@@ -389,7 +456,8 @@ export function AppointmentDetailScreen() {
         )}
       </Div>
 
-      {upcoming && a.mode !== 'clinic' && (
+      {/* Live: an unpaid hold can't be joined; the Pay now card above takes payment. */}
+      {upcoming && a.mode !== 'clinic' && !a.paymentRequired && (
         <StickyBar>
           <Button onClick={() => nav.navigate('waiting-room', { params: { id: a.id } })} icon={<Icon className="h-[18px] w-[18px]" strokeWidth={2.2} />}>
             {a.callLive ? 'Rejoin call' : 'Join Waiting Room'}
@@ -398,7 +466,7 @@ export function AppointmentDetailScreen() {
       )}
       {upcoming && a.mode === 'clinic' && (
         <StickyBar>
-          <Button onClick={() => showToast('Opening directions', 'info', a.location)} icon={<Icon className="h-[18px] w-[18px]" strokeWidth={2.2} />}>
+          <Button onClick={() => void openDirections(a.location)} icon={<Icon className="h-[18px] w-[18px]" strokeWidth={2.2} />}>
             Get directions
           </Button>
         </StickyBar>

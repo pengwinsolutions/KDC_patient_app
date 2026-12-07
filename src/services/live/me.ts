@@ -7,7 +7,9 @@ import { useProfile } from '../../store/profile'
 import { useSession } from '../../store/session'
 import { formatMobile, maskMobile } from '../../validation/schemas'
 import { api } from './http'
+import { ServiceError } from '../errors'
 import { dayToIso, isoToDay, lower, titleCase } from './map'
+import { networkCode, networkLabel } from '../../domain/mobileNetwork'
 
 export interface MeView {
   patientId: number
@@ -17,6 +19,9 @@ export interface MeView {
   mobile: string
   email: string | null
   city: string | null
+  state?: string | null
+  area?: string | null
+  mobileNetwork?: string | null
   dob: string | null
   age: number | null
   gender: string | null
@@ -46,13 +51,21 @@ export function toProfile(me: MeView): Profile {
     bloodGroup: me.bloodGroup ?? '',
     photo: undefined,
     city: me.city ?? '',
+    state: me.state ?? '',
+    area: me.area ?? '',
+    mobileNetwork: networkLabel(me.mobileNetwork),
   }
 }
 
 function adopt(me: MeView): Profile {
   selfMemberId = me.selfMemberId
   const profile = toProfile(me)
+  const before = useProfile.getState().profile
   useProfile.getState().setProfile(profile)
+  // Featured doctors are ranked by the patient's place: a move re-ranks them.
+  if (before.id && (before.city !== profile.city || before.state !== profile.state || before.area !== profile.area)) {
+    ;(require('./doctors') as typeof import('./doctors')).loadFeatured().catch(() => {})
+  }
   useSession.setState({ profileComplete: me.profileCompleted, mobile: me.mobile })
   return profile
 }
@@ -64,7 +77,10 @@ export async function loadMe(): Promise<MeView> {
 }
 
 /** Saves the profile form. `consent` is sent on the first save (onboarding). */
-export async function saveProfile(p: Pick<Profile, 'name' | 'dob' | 'gender' | 'email' | 'bloodGroup'> & { city?: string }, consent = false): Promise<Profile> {
+/** Profile fields newer than some deployed servers: left out (with a retry) when the server refuses them. */
+const NEWER_FIELDS = ['mobileNetwork', 'state', 'area']
+
+export async function saveProfile(p: Pick<Profile, 'name' | 'dob' | 'gender' | 'email' | 'bloodGroup' | 'mobileNetwork' | 'state' | 'area'> & { city?: string }, consent = false): Promise<Profile> {
   const body: Record<string, unknown> = {
     name: p.name.trim(),
     dob: dayToIso(p.dob),
@@ -73,9 +89,21 @@ export async function saveProfile(p: Pick<Profile, 'name' | 'dob' | 'gender' | '
   }
   if (p.email.trim()) body.email = p.email.trim()
   if (p.city !== undefined && p.city.trim()) body.city = p.city.trim()
+  const network = networkCode(p.mobileNetwork)
+  if (network) body.mobileNetwork = network
+  if (p.state?.trim()) body.state = p.state.trim()
+  if (p.area?.trim()) body.area = p.area.trim()
   if (consent) body.consent = true
-  const me = await api.patch<MeView>('patient/me', body)
-  return adopt(me)
+  // A server from before these fields were added refuses them as unknown: save the rest.
+  for (;;) {
+    try {
+      return adopt(await api.patch<MeView>('patient/me', body))
+    } catch (e) {
+      const field = e instanceof ServiceError && e.code === 'invalid' ? e.field : undefined
+      if (!field || !NEWER_FIELDS.includes(field) || !(field in body)) throw e
+      delete body[field]
+    }
+  }
 }
 
 export function clearMe() {

@@ -7,8 +7,13 @@ import type { ConsultMode, Doctor, Review, Specialty } from '../../types'
 import type { DoctorQuery, ExperienceBand, SortKey } from '../../domain/doctorSearch'
 import { FEE_CEILING, FEE_FLOOR } from '../../domain/doctorSearch'
 import { formatShort, from24h, fromIso, MOCK_TODAY, sameDate, toIso, type CalendarDate, type Period, type SlotView } from '../../domain/schedule'
+import { STATE_CITIES } from '../../domain/cities'
+import { areaPoint } from '../../domain/areas'
+import { departmentSlug } from '../../domain/departments'
 import { mergeCatalog, useCatalog } from '../../store/catalog'
+import { useProfile } from '../../store/profile'
 import { API_CONFIG } from '../config'
+import { ServiceError } from '../errors'
 import { allRows, api, qs } from './http'
 import { titleCase } from './map'
 
@@ -73,6 +78,10 @@ interface DirectoryRow {
   isApollo?: boolean
   locality: string | null
   city: string | null
+  /** In the patient's city (sent as `near`; newer servers). */
+  nearby?: boolean
+  /** In the patient's area (sent as `area`/`lat`/`lng`; newer servers). */
+  inArea?: boolean
   fees: Record<ConsultMode, number | null>
   modes: ConsultMode[]
   rating: number
@@ -124,6 +133,9 @@ export function toDoctor(r: DirectoryRow, detail?: DirectoryDetail, previous?: D
     languages: r.languages ?? [],
     hospital: r.hospital ?? detail?.clinic?.name ?? previous?.hospital ?? '',
     locality: r.locality ?? r.city ?? '',
+    city: r.city ?? undefined,
+    nearby: Boolean(r.nearby),
+    inArea: Boolean(r.inArea),
     distanceKm: r.distanceKm ?? 0,
     photo: photoUrl(r.photoUrl),
     fees: { video: r.fees?.video ?? 0, audio: r.fees?.audio ?? 0, clinic: r.fees?.clinic ?? 0 },
@@ -169,7 +181,7 @@ const EXPERIENCE: Record<ExperienceBand, [number, number | undefined]> = {
   '15+ yrs': [15, undefined],
 }
 
-/* Sorting by distance needs the patient's location, which the app doesn't ask for yet. */
+/* "Distance" uses the patient's area point (no GPS); without one it is the usual relevance, nearby first. */
 const SORT: Record<SortKey, string> = { Relevance: 'relevance', Rating: 'rating', Experience: 'experience', 'Fee: low to high': 'fee', Distance: 'relevance' }
 
 /** The directory slug for a browse name ("Cardiology", "General Physician", "Diabetology"). */
@@ -178,11 +190,52 @@ export function specialtySlug(name: string): string | undefined {
   const list = useCatalog.getState().specialties
   const hit = list.find((s) => s.name.toLowerCase() === n || s.id === n)
   if (hit) return hit.id
-  return specialtyTitles[n]
+  return specialtyTitles[n] ?? departmentSlug(n)
 }
 
 /** practitionerTitle → slug, filled when specialties load ("general physician" → general-medicine). */
 const specialtyTitles: Record<string, string> = {}
+
+/* ---------------------------------------------------------------- Nearby */
+
+type Place = { near?: string; region?: string; area?: string; lat?: number; lng?: number }
+
+/** Place parameters newer than some deployed servers; one a server refuses isn't sent again. */
+const NEWER_PLACE = ['near', 'region', 'area'] as const
+const refused = new Set<string>()
+
+/**
+ * The patient's place for the directory: their city (`near`) and the rest of their state
+ * (`region`) first, their area (`area`, and its point as `lat`/`lng`) at the top, closest next.
+ */
+export function placeParams(profile = useProfile.getState().profile): Place {
+  const city = profile.city?.trim()
+  if (!city) return {}
+  const region = (STATE_CITIES[profile.state ?? ''] ?? []).filter((c) => c.toLowerCase() !== city.toLowerCase())
+  const area = profile.area?.trim() || undefined
+  const place: Place = { near: city, region: region.length ? region.join(',') : undefined, area, ...areaPoint(city, area) }
+  for (const k of refused) delete place[k as keyof Place]
+  return place
+}
+
+/** Runs a directory request with the patient's place, again without what the server doesn't know yet. */
+async function withPlace<T>(run: (place: Place) => Promise<T>): Promise<T> {
+  for (;;) {
+    const place = placeParams()
+    try {
+      return await run(place)
+    } catch (e) {
+      const field = e instanceof ServiceError && e.code === 'invalid' ? e.field : undefined
+      if (!field || !(NEWER_PLACE as readonly string[]).includes(field) || place[field as keyof Place] === undefined) throw e
+      refused.add(field)
+    }
+  }
+}
+
+/** For tests. */
+export function resetPlaceSupport() {
+  refused.clear()
+}
 
 export async function searchDoctors(q: DoctorQuery): Promise<Doctor[]> {
   const f = q.filters
@@ -198,10 +251,11 @@ export async function searchDoctors(q: DoctorQuery): Promise<Doctor[]> {
       text = ''
     }
   }
-  const rows = await allRows(
+  const rows = await withPlace((place) => allRows(
     (p) => api.pub<{ rows: DirectoryRow[]; total?: number }>(p),
     'public/doctors',
     {
+      ...place,
       q: text,
       specialty,
       mode: f.mode ?? undefined,
@@ -212,10 +266,11 @@ export async function searchDoctors(q: DoctorQuery): Promise<Doctor[]> {
       gender: f.gender !== 'Any' ? f.gender.toLowerCase() : undefined,
       languages: f.languages.length ? f.languages.join(',') : undefined,
       availability: f.availability === 'Available now' ? 'now' : f.availability === 'Today' ? 'today' : undefined,
-      sort: SORT[q.sort],
+      // "Distance" sorts by the patient's area point when there is one.
+      sort: q.sort === 'Distance' && place.lat !== undefined ? 'distance' : SORT[q.sort],
     },
     { maxPages: 4 },
-  )
+  ))
   // "Tomorrow" and "Next 7 days" have no server filter: each doctor's next open slot decides.
   const within = f.availability === 'Tomorrow' ? [0, 1] : f.availability === 'Next 7 days' ? [0, 7] : null
   return mergeRows(within ? rows.filter((r) => { const d = daysAhead(r.nextSlot?.startsAt); return d !== null && d >= within[0] && d <= within[1] }) : rows)
@@ -233,7 +288,7 @@ export function daysAhead(iso: string | null | undefined, now = Date.now()): num
 
 /** The first page of the directory, for the home and search screens. */
 export async function loadFeatured(): Promise<void> {
-  const page = await api.pub<{ rows: DirectoryRow[] }>('public/doctors?sort=rating&limit=20')
+  const page = await withPlace((place) => api.pub<{ rows: DirectoryRow[] }>(`public/doctors${qs({ sort: 'rating', limit: 20, ...place })}`))
   mergeRows(page.rows)
 }
 
