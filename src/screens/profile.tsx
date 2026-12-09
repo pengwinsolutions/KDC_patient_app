@@ -153,8 +153,17 @@ export function ProfileScreen() {
     { Icon: HeartPulse, label: 'Medical information', sub: 'Allergies, conditions, medication', screen: 'medical-info' },
   ]
   const liveCounts = useSelfCounts()
+  /* Live: every booking on the account (the family's too), as the Appointments tab lists them:
+     what's coming up first, then completed visits. (It counted only the holder's completed visits.) */
+  const allAppointments = useAppointments((s) => s.items)
+  const upcomingCount = upcomingOf(allAppointments).length
+  const completedCount = allAppointments.filter((a) => a.status === 'completed').length
+  const appointmentsSub =
+    upcomingCount || completedCount
+      ? [upcomingCount ? `${upcomingCount} upcoming` : '', completedCount ? `${completedCount} completed` : ''].filter(Boolean).join(' · ')
+      : 'No appointments yet'
   const activityMenu = [
-    { Icon: CalendarDays, label: 'Appointments', sub: LIVE ? plural(liveCounts?.consultations ?? 0, 'consultation') : '17 consultations', screen: 'appointments' },
+    { Icon: CalendarDays, label: 'Appointments', sub: LIVE ? appointmentsSub : '17 consultations', screen: 'appointments' },
     { Icon: FileText, label: 'Prescriptions', sub: LIVE ? plural(liveCounts?.prescriptions ?? 0, 'prescription') : '12 prescriptions', screen: 'prescription-history' },
     { Icon: FlaskConical, label: 'Lab reports', sub: LIVE ? plural(liveCounts?.reports ?? 0, 'report') : '8 reports', screen: 'lab-reports' },
     { Icon: CreditCard, label: 'Payments', sub: 'Invoices and refunds', screen: 'payments' },
@@ -356,6 +365,8 @@ const LEDGER_SEGMENTS: Record<string, PaymentRecord['type'] | null> = {
   diag: 'Diagnostics',
 }
 
+const reloadPayments = () => (require('../services/live/sync') as typeof import('../services/live/sync')).syncOne('payments').catch(() => undefined)
+
 export function PaymentsScreen() {
   const ledger = usePayments((s) => s.ledger)
   const serverSummary = usePayments((s) => s.summary)
@@ -365,9 +376,13 @@ export function PaymentsScreen() {
   const summary = spendSummary(ledger, serverSummary)
   const type = LEDGER_SEGMENTS[segment]
   const visible = ledger.filter((p) => !type || p.type === type)
+  // Live: the ledger changes outside the app (a refund settling, cash paid to the agent or courier), so reload it on opening.
+  React.useEffect(() => {
+    if (LIVE) void reloadPayments()
+  }, [])
 
   return (
-    <Screen background="bg-canvas" padBottom={false}>
+    <Screen background="bg-canvas" padBottom={false} onRefresh={LIVE ? reloadPayments : undefined}>
       <Div className="sticky z-30 bg-white" style={{ marginTop: -DEVICE.safeTop, paddingTop: DEVICE.safeTop, top: -DEVICE.safeTop }}>
         <ScreenHeader
           embedded

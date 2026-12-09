@@ -179,7 +179,8 @@ export function sortLabs(labs: Lab[], sort: LabSort): Lab[] {
   if (sort === 'Nearest') return sorted.sort((a, b) => a.distanceKm - b.distanceKm)
   if (sort === 'Lowest price') return sorted.sort((a, b) => a.price - b.price)
   if (sort === 'Highest rated') return sorted.sort((a, b) => b.rating - a.rating)
-  /* More open slots means the sample reaches the bench sooner. */
+  /* Live: the lab's report time for the tests. Demo: more open slots means the sample reaches the bench sooner. */
+  if (sorted.some((l) => l.reportHours !== undefined)) return sorted.sort((a, b) => (a.reportHours ?? Infinity) - (b.reportHours ?? Infinity))
   return sorted.sort((a, b) => b.slots - a.slots)
 }
 

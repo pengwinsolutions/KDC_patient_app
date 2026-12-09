@@ -25,6 +25,7 @@ export interface PrescriptionView {
   issuedAt: string | null
   validUntil: string | null
   cancelReason?: string | null
+  pharmacy?: { code: string; name: string; address: string | null; phone: string | null; status: 'new' | 'viewed' | 'dispensed' | 'withdrawn'; dispensedAt: string | null } | null
 }
 
 /** Prescription documents by code, and their doctors' details as the prescription states them. */
@@ -73,6 +74,8 @@ export function toDoc(p: PrescriptionView): PrescriptionDoc {
     investigations: p.investigations ?? [],
     followUp: followUpLine(p.followUp),
     active: p.active,
+    ...(p.mode === 'video' || p.mode === 'audio' || p.mode === 'clinic' ? { mode: p.mode } : {}),
+    ...(p.pharmacy ? { pharmacy: { name: p.pharmacy.name, address: p.pharmacy.address, phone: p.pharmacy.phone, status: p.pharmacy.status, dispensedAt: p.pharmacy.dispensedAt } } : {}),
     ...(p.status === 'cancelled' ? { cancelled: true, ...(p.cancelReason ? { cancelReason: p.cancelReason } : {}) } : {}),
   }
 }

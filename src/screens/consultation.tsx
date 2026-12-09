@@ -90,6 +90,8 @@ function LiveWaitingRoom() {
   React.useEffect(() => {
     if (!appointmentId) return
     useCall.getState().beginWaiting(appointmentId)
+    // Opened from a push before the list has it: load it, so the doctor and the time show.
+    if (!useAppointments.getState().items.some((a) => a.id === appointmentId)) void useAppointments.getState().complete(appointmentId).catch(() => undefined)
     setJoinFailed(false)
     joinSession(appointmentId).then(
       (r) => {

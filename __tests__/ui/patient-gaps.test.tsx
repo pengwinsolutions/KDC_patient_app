@@ -93,6 +93,67 @@ describe('appointment detail', () => {
   })
 })
 
+describe('appointment detail: free bookings', () => {
+  const free = { id: 'KDC-AP-2', bookingId: 'KDC-AP-2', doctorId: 'KDC-DR-1', mode: 'video' as const, date: '9 Dec 2099', dateIso: '2099-12-09', time: '10:00 AM', status: 'confirmed' as const, fee: 500, platformFee: 0, discount: 500, for: 'Self', paymentStatus: 'waived', canCancel: true }
+
+  it('a KDC+ Plus member’s free consultation is not called a follow-up, and has no late fee to warn about', async () => {
+    useAppointments.setState({ items: [free], complete: jest.fn(async () => undefined) })
+    nav.params = { id: free.id }
+    const text = textOf((await render(<AppointmentDetailScreen />)).root)
+    expect(text).toContain('Free with KDC+ Plus')
+    expect(text).not.toContain('Free follow-up')
+    expect(text).not.toContain('Free cancellation until')
+  })
+
+  it('a free follow-up is still one', async () => {
+    useAppointments.setState({ items: [{ ...free, fee: 0, discount: 0 }], complete: jest.fn(async () => undefined) })
+    nav.params = { id: free.id }
+    expect(textOf((await render(<AppointmentDetailScreen />)).root)).toContain('Free follow-up')
+  })
+})
+
+describe('after cancelling', () => {
+  it('Book again opens the cancelled appointment’s doctor, not the last one browsed', async () => {
+    const { CancelledScreen } = require('../../src/screens/states') as typeof import('../../src/screens/states')
+    const { useBooking } = require('../../src/store/booking') as typeof import('../../src/store/booking')
+    useBooking.setState({ doctorId: 'KDC-DR-OTHER' })
+    useAppointments.setState({ items: [{ id: 'KDC-AP-3', bookingId: 'KDC-AP-3', doctorId: 'KDC-DR-1', mode: 'video', date: '9 Dec 2099', dateIso: '2099-12-09', time: '10:00 AM', status: 'cancelled', fee: 500, platformFee: 0, discount: 0, for: 'Self' }], lastCancelledId: 'KDC-AP-3' })
+    const r = await render(<CancelledScreen />)
+    await press(r.root, 'Book again')
+    expect(useBooking.getState().doctorId).toBe('KDC-DR-1')
+    expect(nav.navigate).toHaveBeenCalledWith('doctor-profile', { tab: 'doctors' })
+  })
+})
+
+describe('booking for a removed family member', () => {
+  it('goes back to the account holder once the member is gone', () => {
+    const { useBooking } = require('../../src/store/booking') as typeof import('../../src/store/booking')
+    const { useFamily } = require('../../src/store/family') as typeof import('../../src/store/family')
+    const self = { id: '1', name: 'Self', relation: 'Self', age: 30, dob: '', gender: 'Male', blood: '', primary: true, records: 0 }
+    useBooking.setState({ patientId: '7' })
+    useFamily.getState().setAll([self, { ...self, id: '7', name: 'Kid', relation: 'Son', primary: undefined }])
+    expect(useBooking.getState().patientId).toBe('7')
+    useFamily.getState().setAll([self])
+    expect(useBooking.getState().patientId).toBe('')
+  })
+})
+
+describe('lab booking tracking opened from a notification', () => {
+  it('shows loading, then an error with Try again, never a blank booking', async () => {
+    const { DiagnosticTrackingScreen } = require('../../src/screens/diagnostics') as typeof import('../../src/screens/diagnostics')
+    const { useOrders } = require('../../src/store/orders') as typeof import('../../src/store/orders')
+    useOrders.setState({ diagnostics: [] })
+    nav.params = { id: 'KDC-DX-404' }
+    const r = await render(<DiagnosticTrackingScreen />)
+    expect(r.root.findAll((n) => n.props.testID === 'lab-booking-loading').length).toBeGreaterThan(0)
+    expect(textOf(r.root)).not.toContain('Collection on')
+    get.mockImplementation(() => Promise.reject(new Error('down')))
+    const again = await render(<DiagnosticTrackingScreen />)
+    expect(textOf(again.root)).toContain('We couldn’t load this')
+    get.mockImplementation(() => new Promise(() => undefined))
+  })
+})
+
 describe('account deletion code', () => {
   it('uses the server’s code length and resend wait', async () => {
     expect(deletionCodeLength({ codeLength: 4 })).toBe(4)

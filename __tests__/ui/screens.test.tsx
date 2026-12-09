@@ -42,7 +42,7 @@ describe('first-view copy matches the blueprint', () => {
     ['doctor-list', ['Cardiologists', '38 doctors available', 'Showing 8 of 38', '5 available today']],
     ['doctor-filters', ['38 doctors match', 'Show 38 doctors']],
     ['select-slot', ['Monday, 6 October 2025', 'Mon, 6 Oct · 5:30 PM', '₹800']],
-    ['summary', ['Mon, 6 Oct 2025 · 5:30 PM', 'Total payable', '₹649', 'Free cancellation until 4:30 PM', 'Aarav Sharma (Self)']],
+    ['summary', ['Mon, 6 Oct 2025 · 5:30 PM', 'Total payable', '₹649', 'Free cancellation', 'Until 4:30 PM, Mon, 6 Oct', 'Aarav Sharma (Self)']],
     ['booking-success', ['KDC2410A4821', 'Mon, 6 Oct', '5:30 PM', '15 min · Video']],
     ['appointments', ['Upcoming', 'Coming up']],
     ['appointment-detail', ['Starting in 28 minutes', 'Today, 5 Oct 2025 · 5:30 PM', 'Discount (KDC50)', '₹799']],

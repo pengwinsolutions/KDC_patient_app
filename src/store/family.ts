@@ -6,6 +6,7 @@ import { services } from '../services'
 import type { NewFamilyMember } from '../services/account'
 import { ageFromDob } from './profile'
 import { persistStorage } from './storage'
+import { useBooking } from './booking'
 import { LIVE } from '../services/config'
 
 /** Live: empty until GET /patient/members loads (the account holder first, as `primary`). */
@@ -39,13 +40,26 @@ export const useFamily = create<FamilyState>()(
       remove: async (id) => {
         await services.family.remove(id)
         set((s) => ({ members: s.members.filter((m) => m.id !== id) }))
+        forgetBookingPatient((m) => m !== id)
       },
-      setAll: (members) => set({ members }),
+      setAll: (members) => {
+        set({ members })
+        forgetBookingPatient((m) => members.some((x) => x.id === m))
+      },
       reset: () => set({ members: seed }),
     }),
     { name: 'family', storage: persistStorage },
   ),
 )
+
+/**
+ * A booking draft for a member who is no longer on the account goes back to the account holder,
+ * as the summary shows it (otherwise the slot would be held for the removed member and refused).
+ */
+function forgetBookingPatient(stillThere: (memberId: string) => boolean) {
+  const { patientId, setPatient } = useBooking.getState()
+  if (patientId && !stillThere(patientId)) setPatient(LIVE ? '' : useFamily.getState().members[0]?.id ?? '')
+}
 
 /** How a family member is named on a booking. */
 export const patientLabel = (m: FamilyMember) => (m.primary ? m.name : `${m.name} (${m.relation})`)

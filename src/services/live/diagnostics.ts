@@ -227,11 +227,13 @@ export interface ApiLabBooking {
   /** Too many wrong codes at the door: operations issues a new one. */
   codeLocked?: boolean
   canCancel: boolean
+  /** What cancelling now would refund; null when the patient can't cancel. */
+  cancelRefund?: number | string | null
   canReschedule?: boolean
   reschedulesLeft?: number
   missed?: boolean
   recollection?: { reason: string | null; people: { id: number; name: string; reason: string | null }[]; slot: { date: string; window: string } } | null
-  cancellation: { reason?: string | null; at?: string | null } | null
+  cancellation: { reason?: string | null; at?: string | null; refundAmount?: number | string | null } | null
   createdAt: string
   history?: { from: string | null; to: string; at: string }[]
 }
@@ -278,6 +280,7 @@ export function toDiagnosticOrder(b: ApiLabBooking): DiagnosticOrder {
     technician: b.technician ? { name: b.technician.name, id: String(b.technician.id), mobile: '' } : { name: '', id: '', mobile: '' },
     amount: num(b.bill.total),
     listed: num(b.bill.subtotal),
+    // An unknown (newer) status stays on the first step rather than breaking the tracker.
     fixedStage: LAB_STEP[b.status] ?? 0,
     stageTimes,
     status: b.status === 'cancelled' ? 'cancelled' : 'active',
@@ -286,7 +289,8 @@ export function toDiagnosticOrder(b: ApiLabBooking): DiagnosticOrder {
     testNames,
     labName: b.lab.name,
     slotDate: b.slot.date,
-    statusLabel: b.stage,
+    // A payment hold that lapsed (the server cancels it shortly) isn't "Waiting for payment" any more.
+    statusLabel: b.status === 'pending_payment' && !b.paymentRequired ? 'Payment not completed' : b.stage,
     canCancel: b.canCancel,
     collectionCode: b.collectionCode ?? undefined,
     codeLocked: b.codeLocked ? true : undefined,
@@ -294,6 +298,9 @@ export function toDiagnosticOrder(b: ApiLabBooking): DiagnosticOrder {
     paymentRequired: b.paymentRequired,
     holdExpiresAt: b.paymentRequired ? (b.holdExpiresAt ?? null) : null,
     paymentType: b.paymentType,
+    paymentStatus: b.paymentStatus,
+    bill: { subtotal: num(b.bill.subtotal), visitDiscount: num(b.bill.visitDiscount), memberSaving: num(b.bill.memberSaving), homeFee: num(b.bill.homeFee) },
+    refunded: b.cancellation?.refundAmount != null ? num(b.cancellation.refundAmount) : undefined,
     canReschedule: b.canReschedule ?? false,
     reschedulesLeft: b.reschedulesLeft,
     missed: b.missed ? true : undefined,

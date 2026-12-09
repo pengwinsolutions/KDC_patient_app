@@ -42,6 +42,14 @@ export function keepTracking(before: PharmacyOrder[], incoming: PharmacyOrder[])
   })
 }
 
+/** Lab bookings: a list row only knows when it was booked; keep the step times a tracking screen loaded. */
+export function keepStageTimes(before: DiagnosticOrder[], incoming: DiagnosticOrder[]): DiagnosticOrder[] {
+  return incoming.map((o) => {
+    const was = before.find((x) => x.id === o.id)
+    return was && filled(was.stageTimes) > filled(o.stageTimes) ? { ...o, stageTimes: was.stageTimes } : o
+  })
+}
+
 const upsert = <T extends { id: string }>(list: T[], item: T) =>
   list.some((x) => x.id === item.id) ? list.map((x) => (x.id === item.id ? item : x)) : [item, ...list]
 
@@ -52,9 +60,10 @@ export const useOrders = create<OrdersState>()(
       addPharmacy: (order) => set((s) => ({ pharmacy: [order, ...s.pharmacy] })),
       addDiagnostic: (order) => set((s) => ({ diagnostics: [order, ...s.diagnostics], lastDiagnosticId: order.id })),
       // A list row has no tracking detail (step times, delivery attempts): keep what an open tracking screen loaded.
-      setAll: (pharmacy, diagnostics) => set((s) => ({ pharmacy: keepTracking(s.pharmacy, pharmacy), diagnostics })),
+      setAll: (pharmacy, diagnostics) => set((s) => ({ pharmacy: keepTracking(s.pharmacy, pharmacy), diagnostics: keepStageTimes(s.diagnostics, diagnostics) })),
       upsertPharmacy: (order) => set((s) => ({ pharmacy: upsert(s.pharmacy, order) })),
-      upsertDiagnostic: (order) => set((s) => ({ diagnostics: upsert(s.diagnostics, order), lastDiagnosticId: order.id })),
+      // Not the confirmation's booking: a tracking screen's reload of another booking must not replace it (holdDiagnostic sets lastDiagnosticId).
+      upsertDiagnostic: (order) => set((s) => ({ diagnostics: upsert(s.diagnostics, order) })),
       cancelDiagnostic: async (id) => {
         if (LIVE) {
           const { cancelLabBooking } = require('../services/live/diagnostics') as typeof import('../services/live/diagnostics')

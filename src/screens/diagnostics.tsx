@@ -68,7 +68,7 @@ import { useFeature } from '../store/appConfig'
 import { PayNowCard } from '../components/ui/PayNowCard'
 import { usePricing } from '../hooks/usePricing'
 import { useNow } from '../hooks/useNow'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useLabsFor, useTestDetail, useTestSearch } from '../hooks/queries'
 import { cheapestLabPrice, labPriceFor, searchReports, sortLabs, type LabSort, type ReportFilter, type TestFilter } from '../domain/catalogue'
 import { collectionWindow, diagnosticSlots, formatShort, from24h, istParts, MOCK_TODAY, MONTH_NAMES, toIso, type CalendarDate } from '../domain/schedule'
@@ -83,7 +83,7 @@ import '../services/live/sync-commerce'
 import { currentStage, DIAGNOSTIC_STAGES, stageState } from '../domain/orderTracking'
 import { REFUND_DAYS } from '../domain/pricing'
 import { homeCollectionFee, labBookingPrice, labVisitSaving } from '../domain/labPrice'
-import { NoResultsBody } from './states'
+import { ApiErrorBody, NoResultsBody } from './states'
 import { hasCriticalResult, labFlag, type LabFlagKind } from '../domain/medical'
 import { plural } from '../domain/plural'
 
@@ -92,6 +92,9 @@ import { plural } from '../domain/plural'
 const TRACK_STEPS = ['Booked', 'Assigned', 'Collected', 'At lab', 'Report']
 
 const STAGE_CAPTION = ['Booking confirmed', 'Technician assigned', 'Awaiting collection', 'Processing at lab', 'Report ready']
+
+/** Whether a test needs fasting: a blank value (the test isn't loaded yet) says nothing either way. */
+const needsFasting = (fasting: string) => Boolean(fasting.trim()) && fasting !== 'Not required'
 
 /** Opens a test's page, and starts a booking for it, from any list. */
 function useTestActions() {
@@ -214,15 +217,17 @@ export function DiagnosticsHomeScreen() {
                   <Span className="flex-col h-[38px] w-[38px] shrink-0 items-center justify-center rounded-tile bg-brand-50">
                     <FlaskConical className="h-[18px] w-[18px] text-brand-600" strokeWidth={2} />
                   </Span>
-                  <StatusBadge tone="success">
-                    {Math.round(((t.mrp - t.price) / t.mrp) * 100)}% off
-                  </StatusBadge>
+                  {t.mrp > t.price && (
+                    <StatusBadge tone="success">
+                      {Math.round(((t.mrp - t.price) / t.mrp) * 100)}% off
+                    </StatusBadge>
+                  )}
                 </Div>
                 <P className="mt-3 text-title-sm leading-[21px] text-ink-900">{t.short}</P>
                 <P className="mt-1 text-body-sm text-ink-500">{t.parameters} parameters</P>
                 <Div className="mt-3 flex-row items-baseline gap-1.5 border-t border-ink-100 pt-3">
                   <Span className="text-title-sm text-ink-900">{rupee(t.price)}</Span>
-                  <Span className="text-caption text-ink-300 line-through">{rupee(t.mrp)}</Span>
+                  {t.mrp > t.price && <Span className="text-caption text-ink-300 line-through">{rupee(t.mrp)}</Span>}
                 </Div>
               </Btn>
             ))}
@@ -299,6 +304,8 @@ export function TestSearchScreen() {
             [0, 1, 2].map((i) => <Skeleton key={i} className="h-[150px] w-full" rounded={20} />)
           ) : found.length ? (
             found.map((t) => <TestCard key={t.id} test={t} {...actions(t)} />)
+          ) : result.isError ? (
+            <ApiErrorBody error={result.error} onRetry={() => void result.refetch()} />
           ) : (
             <NoResultsBody body="We couldn’t find that test. Check the spelling or browse the categories." />
           )}
@@ -314,7 +321,7 @@ export function TestDetailScreen() {
   const nav = useNav()
   const id: string = nav.params.id ?? (LIVE ? '' : PREVIEW_DETAIL_TEST)
   /* Live: the test's details and the labs that offer it load from the server; this re-renders when they arrive. */
-  useTestDetail(id)
+  const loaded = useTestDetail(id)
   useLabsFor(id)
   useCatalog((s) => s.labTests)
   const t = getTest(id)
@@ -323,6 +330,21 @@ export function TestDetailScreen() {
   const { memberPrice } = usePricing()
   const off = t.mrp ? Math.round(((t.mrp - t.price) / t.mrp) * 100) : 0
   const startsFrom = nav.params.id ? cheapestLabPrice(t, labs) : 480
+  // Live: until the test is known (or if it couldn't be loaded), never a blank page with a Book button.
+  if (LIVE && !t.id) {
+    return (
+      <Screen background="bg-canvas">
+        <ScreenHeader title="Test details" />
+        <Div className="px-5 pt-4">
+          {loaded.isError || !id ? (
+            <ApiErrorBody error={loaded.error} onRetry={() => void loaded.refetch()} />
+          ) : (
+            <Skeleton className="h-[200px] w-full" rounded={20} />
+          )}
+        </Div>
+      </Screen>
+    )
+  }
 
   return (
     <Screen background="bg-canvas" padBottom={false}>
@@ -373,6 +395,7 @@ export function TestDetailScreen() {
           </Card>
 
           {/* Preparation is primary clinical content, not fine print */}
+          {t.prep.length > 0 && (
           <Card elevation="tile" className="!bg-caution-50">
             <Div className="flex-row items-center gap-2.5">
               <AlertTriangle className="h-[17px] w-[17px] shrink-0 text-caution-700" strokeWidth={2.2} />
@@ -387,6 +410,7 @@ export function TestDetailScreen() {
               ))}
             </Div>
           </Card>
+          )}
 
           <Card elevation="tile">
             <P className="mb-2.5 text-title-sm text-ink-900">Parameters covered</P>
@@ -577,7 +601,15 @@ function CollectionAddress() {
   return (
     <>
       <SectionHeader title="Collection address" action="Change" onAction={() => nav.navigate('addresses')} className="!px-0 pb-2.5" />
-      {address && <AddressCard a={address} selected onClick={() => nav.navigate('addresses')} />}
+      {address ? (
+        <AddressCard a={address} selected onClick={() => nav.navigate('addresses')} />
+      ) : (
+        <Btn onPress={() => nav.navigate('addresses')} accessibilityLabel="Add a collection address" className="tap flex-row items-center gap-3 rounded-tile bg-white px-4 py-3.5 shadow-tile">
+          <MapPin className="h-[16px] w-[16px] text-brand-600" strokeWidth={2.2} />
+          <P className="flex-1 text-left text-body-sm font-bold text-brand-600">Add a collection address</P>
+          <ChevronRight className="h-[17px] w-[17px] text-ink-300" strokeWidth={2.4} />
+        </Btn>
+      )}
     </>
   )
 }
@@ -727,7 +759,16 @@ export function DiagnosticSlotScreen() {
   const homeOn = useFeature('diagnostics.home_collection')
   const homePossible = homeOn && (!LIVE || (Boolean(pin) && lab.homeAt?.[pin] === true))
   const liveIndex = live.dates.findIndex((d) => toIso(d) === toIso(draft.date))
+  // Live: a date kept from an earlier visit may have passed (the draft is saved): start on tomorrow again.
+  const setDraftDate = draft.setDate
+  React.useEffect(() => {
+    if (LIVE && liveIndex < 0) setDraftDate(live.dates[1])
+  }, [liveIndex]) // eslint-disable-line react-hooks/exhaustive-deps
   const groups = LIVE ? slotGroups(live.slots?.[liveIndex] ?? [], draft.time) : diagnosticSlots(draft.date.day, draft.time)
+  // Live: the chosen window must still be open at this lab (it may have filled or passed since it was picked).
+  const timeOpen = !LIVE || Boolean(draft.time && live.slots?.[liveIndex]?.some((x) => x.available && from24h(x.time) === draft.time))
+  const hasAddress = useAddresses((s) => s.items.some((a) => a.id === s.selectedId))
+  const needsAddress = LIVE && draft.method === 'Home Collection' && !hasAddress
   const window = draft.time ? collectionWindow(draft.time) : null
   const member = pricing.memberPrice(draftPrice.base, 'diagnostics') + draftPrice.homeFee
   const days = LIVE
@@ -754,7 +795,7 @@ export function DiagnosticSlotScreen() {
       <ScreenHeader title="Pick a slot" subtitle={draft.method === 'Home Collection' ? 'Home collection' : 'Lab visit'} />
 
       <Div className="flex-1 pb-[140px] pt-3">
-        {described.fasting !== 'Not required' && (
+        {needsFasting(described.fasting) && (
           <Div className="mb-4 px-5">
             <Banner
               tone="caution"
@@ -802,7 +843,7 @@ export function DiagnosticSlotScreen() {
         <Div className="mb-3 flex-row items-center gap-2">
           <CalendarDays className="h-[15px] w-[15px] text-brand-600" strokeWidth={2.3} />
           <Span className="text-body-sm font-bold text-ink-900">
-            {formatShort(draft.date)} · {window?.tight ?? 'Select a time'}
+            {formatShort(draft.date)} · {(timeOpen && window?.tight) || 'Select a time'}
           </Span>
           <Span className="ml-auto inline-flex flex-row items-baseline gap-1.5">
             <Span className="text-body-sm font-bold text-ink-900">{rupee(member)}</Span>
@@ -811,8 +852,8 @@ export function DiagnosticSlotScreen() {
             )}
           </Span>
         </Div>
-        <Button disabled={!draft.time} onClick={() => nav.navigate('payment', { from: 'diagnostics' })}>
-          Proceed to payment
+        <Button disabled={!needsAddress && (!draft.time || !timeOpen)} onClick={() => (needsAddress ? nav.navigate('addresses') : nav.navigate('payment', { from: 'diagnostics' }))}>
+          {needsAddress ? 'Add a collection address' : 'Proceed to payment'}
         </Button>
       </StickyBar>
     </Screen>
@@ -873,7 +914,17 @@ export function DiagnosticConfirmScreen() {
               </Span>
             </Div>
             <Divider />
-            <MemberDiscountLine amount={listed} area="diagnostics" />
+            {LIVE && order.bill ? (
+              // Live: the server's own bill, line by line, so it adds up to what was charged.
+              <>
+                <KeyValue label="Test price" value={rupee(order.bill.subtotal)} />
+                {order.bill.visitDiscount > 0 && <KeyValue label="Lab visit discount" value={`− ${rupee(order.bill.visitDiscount)}`} tone="success" />}
+                {order.bill.memberSaving > 0 && <KeyValue label="KDC+ Plus" value={`− ${rupee(order.bill.memberSaving)}`} tone="success" />}
+                {order.bill.homeFee > 0 && <KeyValue label="Home collection" value={rupee(order.bill.homeFee)} />}
+              </>
+            ) : (
+              <MemberDiscountLine amount={listed} area="diagnostics" />
+            )}
             <KeyValue label={cash ? (order.method === 'Lab Visit' ? 'Pay at the lab' : 'Pay at collection') : 'Amount paid'} value={rupee(paid)} strong />
           </Div>
         </Card>
@@ -881,6 +932,7 @@ export function DiagnosticConfirmScreen() {
           <P className="mt-3 text-center text-caption text-ink-400">Read the collection code out to the technician when they arrive.</P>
         )}
 
+        {test.prep.length > 0 && (
         <Div className="mt-5 rounded-card bg-caution-50 p-4">
           <Div className="flex-row items-center gap-2.5">
             <AlertTriangle className="h-[16px] w-[16px] shrink-0 text-caution-700" strokeWidth={2.2} />
@@ -895,6 +947,7 @@ export function DiagnosticConfirmScreen() {
             ))}
           </Div>
         </Div>
+        )}
       </Div>
 
       <StickyBar>
@@ -943,7 +996,10 @@ function LabRescheduleSheet({ booking, onClose }: { booking: DiagnosticOrder; on
   const [day, setDay] = React.useState(0)
   const [start, setStart] = React.useState<string | null>(null)
   const [busy, setBusy] = React.useState(false)
-  const free = (live.slots?.[day] ?? []).filter((s) => s.available)
+  const queryClient = useQueryClient()
+  // Not the window it's already in (the server refuses a move to the same window).
+  const current = (s: { time: string }) => toIso(live.dates[day]) === booking.slotDate && collectionWindow(from24h(s.time)).full === booking.slot
+  const free = (live.slots?.[day] ?? []).filter((s) => s.available && !current(s))
   const days = live.dates.map((d, i) => {
     const n = live.slots?.[i]?.filter((x) => x.available).length ?? 0
     return { date: d.day, dow: DOW[new Date(Date.UTC(d.year, d.month, d.day)).getUTCDay()], slots: n, disabled: Boolean(live.slots) && n === 0 }
@@ -959,6 +1015,8 @@ function LabRescheduleSheet({ booking, onClose }: { booking: DiagnosticOrder; on
       void live.refetch?.()
       return
     }
+    // The old window has room again and the new one has less.
+    void queryClient.invalidateQueries({ queryKey: ['lab-slot-days'] })
     showToast('Collection rescheduled', 'success')
     onClose()
   }
@@ -1001,15 +1059,29 @@ export function DiagnosticTrackingScreen() {
   const orders = useOrders((s) => s.diagnostics)
   const now = useNow(5000)
   const code: string | undefined = nav.params.id
+  // Live: why a booking that isn't in the list yet (opened from a notification) couldn't be loaded.
+  const [loadError, setLoadError] = React.useState<unknown>(null)
+  const [attempt, setAttempt] = React.useState(0)
   React.useEffect(() => {
     // Live: the server's stage, technician and history, reloaded while the screen is open.
     if (!LIVE || !code) return
-    const reload = () => void loadLabBooking(code).then((o) => useOrders.getState().upsertDiagnostic(o)).catch(() => undefined)
+    const reload = () =>
+      void loadLabBooking(code).then(
+        (o) => {
+          setLoadError(null)
+          useOrders.getState().upsertDiagnostic(o)
+        },
+        (e: unknown) => setLoadError(e),
+      )
     reload()
     const timer = setInterval(reload, 20_000)
     return () => clearInterval(timer)
-  }, [code])
+  }, [code, attempt])
   const b = diagnosticOrderById(orders, code)
+  const queryClient = useQueryClient()
+  // Live: the booked test's fasting rule, when the catalogue hasn't loaded that test.
+  useTestDetail(LIVE && b.testId && !getTest(b.testId).id ? b.testId : null)
+  useCatalog((s) => s.labTests)
   const test = getTest(b.testId)
   const lab = getLab(b.labId)
   const stage = currentStage(b, now)
@@ -1024,8 +1096,11 @@ export function DiagnosticTrackingScreen() {
   const tech = b.technician.name
   const initials = tech.split(' ').filter(Boolean).map((p) => p[0]).join('').toUpperCase()
   /* Seeded previews show the banner regardless, as the blueprint does. Live: only for tests that need fasting. */
-  const needsFastingReminder = !cancelled && !finished && !collected && (test.fasting !== 'Not required' || (!LIVE && b.fixedStage !== undefined))
+  const needsFastingReminder = !cancelled && !finished && !collected && (needsFasting(test.fasting) || (!LIVE && b.fixedStage !== undefined))
   const paidOnline = !LIVE || b.paymentType === 'online'
+  // Live: what the server says was paid; an online booking whose payment never completed isn't "Paid online".
+  const paid = !LIVE || ['paid', 'partially_refunded', 'refunded', 'waived'].includes(b.paymentStatus ?? (b.paymentType === 'online' && !b.paymentRequired ? 'paid' : 'unpaid'))
+  const unpaidOnline = LIVE && b.paymentType === 'online' && !b.paymentRequired && !paid
   const canCancel = LIVE ? Boolean(b.canCancel) : !cancelled && !finished
   // Live: what cancelling refunds comes from the server (cash collected at the door included), not from the payment type.
   const [refund, setRefund] = React.useState<number | null>(null)
@@ -1052,6 +1127,9 @@ export function DiagnosticTrackingScreen() {
   }, [confirming, code])
   const refundText = (amount: number) => (b.paymentType === 'cash' ? `${rupee(amount)} you paid in cash will be refunded. Our team will contact you to return it.` : `${rupee(amount)} will be refunded to the original payment method within ${REFUND_DAYS}.`)
   const reportCode = b.reportCodes?.[0]
+  // Several people tested on one booking: each has a report, so open the list of them.
+  const openReport = () =>
+    LIVE && (b.reportCodes?.length ?? 0) > 1 ? nav.navigate('lab-reports') : nav.navigate('lab-report', { params: { id: reportCode ?? b.id } })
   const cancelBooking = async () => {
     if (cancelling) return
     setCancelling(true)
@@ -1063,8 +1141,11 @@ export function DiagnosticTrackingScreen() {
       showToast(errorMessage(e, 'We could not cancel this booking. Please try again.'), 'critical')
       return
     }
-    if (LIVE) void syncOne('payments').catch(() => undefined)
-    else usePayments.getState().markRefunded(b.id)
+    if (LIVE) {
+      void syncOne('payments').catch(() => undefined)
+      // Its collection window has room again.
+      void queryClient.invalidateQueries({ queryKey: ['lab-slot-days'] })
+    } else usePayments.getState().markRefunded(b.id)
     showToast('Booking cancelled', 'success', (LIVE ? (refund ?? 0) > 0 : paidOnline) ? 'Your refund is on its way' : undefined)
     nav.navigate('orders-home', { tab: 'orders' })
   }
@@ -1099,16 +1180,36 @@ export function DiagnosticTrackingScreen() {
       time: b.stageTimes?.[4],
       body: finished ? 'Your report is ready to view' : 'Expected within 12 hours of collection',
       state: stateFor(4),
-      meta: (
+      // Live: "Check status" only once the lab has opened a report to check (this screen already tracks the rest).
+      meta: finished || !LIVE || reportCode ? (
         <Btn
-          onPress={() => nav.navigate(finished ? 'lab-report' : 'st-report-pending', finished && reportCode ? { params: { id: reportCode } } : undefined)}
+          onPress={() => (finished ? openReport() : nav.navigate('st-report-pending', LIVE ? { params: { id: reportCode } } : undefined))}
           className="tap text-body-sm font-bold text-brand-600"
         >
           {finished ? 'View report →' : 'Check status →'}
         </Btn>
-      ),
+      ) : undefined,
     },
   ]
+
+  // Live: not loaded yet (or it couldn't be): never the blank placeholder booking.
+  if (LIVE && !b.id) {
+    return (
+      <Screen background="bg-canvas">
+        <ScreenHeader title="Track booking" subtitle={code} />
+        {loadError ? (
+          <Div className="px-5">
+            <ApiErrorBody error={loadError} onRetry={() => setAttempt((n) => n + 1)} />
+          </Div>
+        ) : (
+          <Div className="gap-4 px-5 pt-4" testID="lab-booking-loading">
+            <Skeleton className="h-[120px] w-full" rounded={20} />
+            <Skeleton className="h-[220px] w-full" rounded={16} />
+          </Div>
+        )}
+      </Screen>
+    )
+  }
 
   return (
     <Screen background="bg-canvas" padBottom={false}>
@@ -1246,8 +1347,8 @@ export function DiagnosticTrackingScreen() {
         )}
 
         {finished && !cancelled && (
-          <Button onClick={() => nav.navigate('lab-report', reportCode ? { params: { id: reportCode } } : undefined)} icon={<FileCheck className="h-[18px] w-[18px]" strokeWidth={2.2} />}>
-            View report
+          <Button onClick={openReport} icon={<FileCheck className="h-[18px] w-[18px]" strokeWidth={2.2} />}>
+            {LIVE && (b.reportCodes?.length ?? 0) > 1 ? 'View reports' : 'View report'}
           </Button>
         )}
 
@@ -1278,13 +1379,30 @@ export function DiagnosticTrackingScreen() {
               {paidOnline ? <CreditCard className="h-[16px] w-[16px] text-ink-500" strokeWidth={2.1} /> : <Banknote className="h-[16px] w-[16px] text-ink-500" strokeWidth={2.1} />}
             </Span>
             <Div className="min-w-0 flex-1">
-              <P className="text-caption text-ink-400">{LIVE && b.paymentRequired ? 'To pay' : paidOnline ? 'Amount paid' : collected || finished ? 'Amount' : 'Pay at collection'}</P>
+              <P className="text-caption text-ink-400">{LIVE && b.paymentRequired ? 'To pay' : unpaidOnline ? 'Amount' : paidOnline || (LIVE && paid) ? 'Amount paid' : collected || finished ? 'Amount' : 'Pay at collection'}</P>
               <P className="mt-0.5 text-title-sm tabular-nums text-ink-900">{rupee(b.amount)}</P>
             </Div>
-            <Span className={`rounded-chip px-2.5 py-1 text-caption font-bold ${paidOnline && !(LIVE && b.paymentRequired) ? 'bg-vital-50 text-vital-700' : 'bg-caution-50 text-caution-700'}`}>
-              {LIVE && b.paymentRequired ? 'Awaiting payment' : paidOnline ? (cancelled && LIVE ? 'Online' : 'Paid online') : 'Cash / UPI at door'}
+            <Span className={`rounded-chip px-2.5 py-1 text-caption font-bold ${paid && !(LIVE && b.paymentRequired) ? 'bg-vital-50 text-vital-700' : 'bg-caution-50 text-caution-700'}`}>
+              {LIVE && b.paymentRequired
+                ? 'Awaiting payment'
+                : LIVE && b.paymentStatus === 'waived'
+                  ? 'Nothing to pay'
+                  : LIVE && b.paymentStatus === 'refunded'
+                  ? 'Refunded'
+                  : unpaidOnline
+                    ? 'Not paid'
+                    : paidOnline
+                      ? cancelled && LIVE ? 'Online' : 'Paid online'
+                      : LIVE && paid
+                        ? 'Paid at collection'
+                        : 'Cash / UPI at door'}
             </Span>
           </Div>
+          {LIVE && cancelled && (b.refunded ?? 0) > 0 && (
+            <P className="mt-3 text-body-sm leading-[19px] text-ink-600">
+              {b.paymentType === 'cash' ? `${rupee(b.refunded!)} you paid in cash is being returned. Our team will contact you.` : `${rupee(b.refunded!)} refunded to the original payment method. It can take ${REFUND_DAYS} to show.`}
+            </P>
+          )}
           <P className="mt-3 text-caption tabular-nums text-ink-400">Booking ID {b.id}</P>
         </Card>
 
@@ -1754,14 +1872,14 @@ export function LabReportsScreen() {
           <Div className="mb-4 flex-row items-start gap-3 rounded-tile bg-brand-50 p-3.5">
             <Clock className="mt-[1px] h-[16px] w-[16px] shrink-0 text-brand-600" strokeWidth={2.2} />
             <P className="text-body-sm leading-[19px] text-brand-700">
-              <Span className="font-bold">{processing.length} report is still being prepared.</Span> We’ll notify you
-              the moment it is released.
+              <Span className="font-bold">{processing.length === 1 ? '1 report is' : `${processing.length} reports are`} still being prepared.</Span> We’ll notify you
+              the moment {processing.length === 1 ? 'it is' : 'each is'} released.
             </P>
           </Div>
         )}
 
         {visible.length === 0 && (
-          <NoResultsBody body="No reports match this search. Try the test name or the lab." />
+          <NoResultsBody body={labReports.length ? 'No reports match this search. Try the test name or the lab.' : 'No lab reports yet. Reports from tests you book on KDC+ appear here once the lab releases them.'} />
         )}
 
         {months.map((m) => (

@@ -25,7 +25,7 @@ import { Deferred } from '../components/ui/Deferred'
 import { Logo } from '../components/ui/Logo'
 import { SearchInput } from '../components/ui/Inputs'
 import { Avatar, Card, SectionHeader, StatusBadge, MetaChip } from '../components/ui/Display'
-import { BottomNav, HScroll } from '../components/ui/Nav'
+import { BottomNav } from '../components/ui/Nav'
 import { AppointmentCard, DoctorCard } from '../components/cards/index'
 import { rupee } from '../domain/money'
 import { isNearby, nearbyFirst } from '../domain/nearby'
@@ -56,16 +56,16 @@ export function greeting(now: Date = new Date()): string {
 const SERVICES = [
   {
     id: 'video' as const,
-    label: 'Video',
-    sub: 'Face to face',
+    label: 'Video consult',
+    sub: 'See a doctor from home',
+    cta: 'Book video',
     Icon: Video,
-    accent: 'bg-brand-600',
-    tint: 'bg-brand-50',
-    text: 'text-brand-700',
+    card: 'bg-gradient-to-br from-brand-600 to-brand-800',
     tag: 'Popular',
+    dark: true,
   },
-  { id: 'audio' as const, label: 'Audio', sub: 'Voice call', Icon: Phone, accent: 'bg-vital-600', tint: 'bg-vital-50', text: 'text-vital-700' },
-  { id: 'clinic' as const, label: 'In-person', sub: 'Visit clinic', Icon: Building2, accent: 'bg-ink-700', tint: 'bg-ink-50', text: 'text-ink-700' },
+  { id: 'audio' as const, label: 'Audio call', sub: 'Talk to a doctor', cta: 'Book call', Icon: Phone, card: 'bg-white', dark: false },
+  { id: 'clinic' as const, label: 'Clinic visit', sub: 'Meet your doctor in person', cta: 'Book visit', Icon: Building2, card: 'bg-white', dark: false },
 ]
 
 const QUICK = [
@@ -178,26 +178,35 @@ export function HomeScreen() {
           <P className="text-title-md text-ink-900">How can we help you today?</P>
           <P className="mt-1 text-body-sm text-ink-500">Choose how you would like to consult a doctor.</P>
 
-          <Div className="mt-3.5  grid-cols-3 gap-2.5">
+          {/* One card per offered mode, side by side in equal columns (two modes: half and half). */}
+          <Div className={`mt-3.5 items-stretch gap-2.5 grid-cols-${Math.min(Math.max(modes.length, 1), 3)}`}>
             {modes.map((s) => (
               <Btn
                 key={s.id}
+                accessibilityLabel={`${s.label}: ${s.sub}`}
                 onPress={() => {
                   useBooking.getState().setMode(s.id)
                   nav.navigate('doctor-search', { tab: 'doctors' })
                 }}
-                className="tap relative  flex-col items-start rounded-card bg-white p-3.5 shadow-tile"
+                className={`tap relative min-h-[164px] flex-col overflow-hidden rounded-card p-4 text-left ${s.card} ${s.dark ? 'shadow-card' : 'border border-ink-100 shadow-tile'}`}
               >
-                {s.tag && (
-                  <Span className="absolute -top-[6px] left-1/2 -translate-x-1/2 rounded-[6px] bg-ink-900 px-2 py-[2.5px] text-[9px] font-bold uppercase tracking-[.05em] text-white">
-                    {s.tag}
+                <Span className={`pointer-events-none absolute -right-8 -top-8 h-[104px] w-[104px] rounded-full ${s.dark ? 'bg-white/10' : 'bg-brand-50'}`} />
+                <Span className={`pointer-events-none absolute -bottom-10 -left-6 h-[84px] w-[84px] rounded-full ${s.dark ? 'bg-white/5' : 'bg-brand-50/60'}`} />
+                <Div className="flex-row items-start justify-between">
+                  <Span className={`flex-col h-[44px] w-[44px] items-center justify-center rounded-[13px] ${s.dark ? 'bg-white/20' : 'bg-gradient-to-br from-brand-50 to-brand-100'}`}>
+                    <s.Icon className={`h-[21px] w-[21px] ${s.dark ? 'text-white' : 'text-brand-700'}`} strokeWidth={2.2} />
                   </Span>
-                )}
-                <Span className={`flex-col h-[38px] w-[38px] items-center justify-center rounded-tile ${s.tint}`}>
-                  <s.Icon className={`h-[18px] w-[18px] ${s.text}`} strokeWidth={2.1} />
+                  {s.tag ? (
+                    <Span className="rounded-chip bg-white/20 px-2 py-[3px] text-[9.5px] font-bold uppercase tracking-[.06em] text-white">{s.tag}</Span>
+                  ) : null}
+                </Div>
+                <P className={`mt-3 text-body-lg font-bold leading-[21px] ${s.dark ? 'text-white' : 'text-ink-900'}`}>{s.label}</P>
+                {/* Two lines reserved so side-by-side cards stay the same height. */}
+                <P numberOfLines={2} className={`mt-1 min-h-[32px] text-caption leading-[16px] ${s.dark ? 'text-white/80' : 'text-ink-500'}`}>{s.sub}</P>
+                <Span className="min-h-[12px] flex-1" />
+                <Span className={`mt-auto flex-row items-center gap-1 self-start rounded-chip px-3 py-[7px] text-caption font-bold ${s.dark ? 'bg-white text-brand-700' : 'bg-brand-600 text-white'}`}>
+                  {s.cta} <ChevronRight className={`h-[14px] w-[14px] ${s.dark ? 'text-brand-700' : 'text-white'}`} strokeWidth={2.8} />
                 </Span>
-                <P className="mt-2.5 text-body-sm font-bold leading-[17px] text-ink-900">{s.label}</P>
-                <P className="mt-[2px] text-[11px] leading-[14px] text-ink-400">{s.sub}</P>
               </Btn>
             ))}
           </Div>
@@ -457,11 +466,20 @@ export function HomeScreen() {
             }}
             className="pb-3"
           />
-          <HScroll>
+          {/* One doctor per row, full width: name, rating, fee and Book at a glance (the Find a doctor card). */}
+          <Div className="gap-3 px-5">
             {topDoctors.map((d) => (
-              <DoctorCard key={d.id} doctor={d} compact onView={() => openDoctor(d.id)} />
+              <DoctorCard
+                key={d.id}
+                doctor={d}
+                onView={() => openDoctor(d.id)}
+                onBook={() => {
+                  useBooking.getState().selectDoctor(d.id)
+                  nav.navigate('consult-type')
+                }}
+              />
             ))}
-          </HScroll>
+          </Div>
         </Div>}
 
         {/* ------------------------------------------------------ Assurance */}

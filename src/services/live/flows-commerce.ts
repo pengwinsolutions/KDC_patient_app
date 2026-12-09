@@ -93,6 +93,7 @@ export async function holdDiagnostic(intent: Extract<PaymentIntent, { kind: 'dia
   const booking = await (idempotencyKey ? api.post<ApiLabBooking>('patient/diagnostics/bookings', body, idempotencyKey) : api.post<ApiLabBooking>('patient/diagnostics/bookings', body))
   const mapped = toDiagnosticOrder(booking)
   useOrders.getState().upsertDiagnostic(mapped)
+  useOrders.setState({ lastDiagnosticId: mapped.id })
   return {
     purposeCode: booking.code,
     amount: mapped.amount,

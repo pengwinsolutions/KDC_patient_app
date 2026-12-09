@@ -224,6 +224,19 @@ export interface PrescriptionDoc {
   /** Live: the doctor cancelled it (never valid for ordering), and why. */
   cancelled?: boolean
   cancelReason?: string
+  /** Live: how the consultation happened. */
+  mode?: 'video' | 'audio' | 'clinic'
+  /** Live: after an in-clinic visit, the partner pharmacy it was sent to for collection. */
+  pharmacy?: SharedPharmacy
+}
+
+export interface SharedPharmacy {
+  name: string
+  address: string | null
+  phone: string | null
+  /** new/viewed: waiting for the patient; dispensed: medicines handed over; withdrawn: the doctor cancelled it. */
+  status: 'new' | 'viewed' | 'dispensed' | 'withdrawn'
+  dispensedAt: string | null
 }
 
 export interface PrescriptionSummary {
@@ -430,6 +443,12 @@ export interface DiagnosticOrder {
   reportCodes?: string[]
   /** Live: paid online, or in cash to the technician / at the lab. */
   paymentType?: 'online' | 'cash'
+  /** Live: the server's payment state (unpaid, paid, refunded, partially_refunded, waived). */
+  paymentStatus?: string
+  /** Live: the server's bill (total is `amount`): the member saving applies after the lab-visit discount; the home fee is added last. */
+  bill?: { subtotal: number; visitDiscount: number; memberSaving: number; homeFee: number }
+  /** Live, cancelled: what was refunded. */
+  refunded?: number
   paymentRequired?: boolean
   /** Live: while payment is owed, when the server releases the held slot (ISO). */
   holdExpiresAt?: string | null

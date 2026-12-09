@@ -16,6 +16,8 @@ import { useRecords } from './records'
 import { useSession } from './session'
 import { useSettings } from './settings'
 import { useUploads } from './uploads'
+import { clearPendingReports, useVisitReportLinks } from './visitReports'
+import { queryClient } from './queryClient'
 
 /**
  * Ends the session and wipes the patient's health data from this device, so
@@ -39,4 +41,9 @@ export function logout() {
     useMembership, useNotifications, useOrders, usePayments, useProfile, useRecords, useSettings, useUploads,
   ]
   stores.forEach((store) => store.getState().reset())
+  // Reports queued for a booking, and which records documents were added for which appointment.
+  clearPendingReports()
+  useVisitReportLinks.setState({ byAppt: {} })
+  // Cached server answers (tickets, devices, documents, prices…) belong to this account too.
+  queryClient.clear()
 }

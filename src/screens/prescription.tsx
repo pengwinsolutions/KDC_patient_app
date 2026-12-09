@@ -1,6 +1,9 @@
 import { Div, P, Span, SvgBox, SvgRect } from '../components/primitives/index'
 import React from 'react'
-import { Download, Share2, ShoppingCart, Pill, Clock, Stethoscope, FileText, XCircle } from '../components/primitives/icons'
+import { Download, Share2, ShoppingCart, Pill, Clock, Stethoscope, FileText, XCircle, Building2, MapPin, Phone, Check } from '../components/primitives/icons'
+import { Linking } from 'react-native'
+import { downloadPrescription, useFileViewer } from '../flows/files'
+import type { SharedPharmacy } from '../types'
 import { Screen, DEVICE } from '../components/ui/Screen'
 import { ScreenHeader } from '../components/ui/Nav'
 import { Button, IconButton, StickyBar } from '../components/ui/Button'
@@ -35,7 +38,8 @@ export function PrescriptionScreen() {
     : catalogDoctor
   const [ordering, setOrdering] = React.useState(false)
   const share = () => showToast('Prescription link copied', 'success', prescription.id)
-  const download = () => showToast('Prescription saved to Files', 'success', `${prescription.id}.pdf`)
+  const download = () => (LIVE ? void downloadPrescription(prescription.id) : showToast('Prescription saved to Files', 'success', `${prescription.id}.pdf`))
+  const downloading = useFileViewer((s) => Boolean(s.opening?.includes(encodeURIComponent(prescription.id ?? ''))))
   if (LIVE && !prescription.id && loading) {
     return (
       <Screen background="bg-canvas">
@@ -63,7 +67,11 @@ export function PrescriptionScreen() {
         title="Prescription"
         subtitle={prescription.id}
         right={
-          LIVE ? undefined : <>
+          LIVE ? (
+            <IconButton size={36} label="Download PDF" onClick={downloading ? undefined : download}>
+              {downloading ? <Loader size="sm" /> : <Download className="h-[16px] w-[16px] text-ink-700" strokeWidth={2.2} />}
+            </IconButton>
+          ) : <>
             <IconButton size={36} label="Share" onClick={share}>
               <Share2 className="h-[16px] w-[16px] text-ink-700" strokeWidth={2.2} />
             </IconButton>
@@ -85,6 +93,7 @@ export function PrescriptionScreen() {
             />
           </Div>
         )}
+        {LIVE && prescription.pharmacy && <PharmacyCard pharmacy={prescription.pharmacy} />}
         {/* The document itself — deliberately paper-like, one surface, no nesting */}
         <Div className="overflow-hidden rounded-card bg-white shadow-card">
           {/* Letterhead */}
@@ -131,7 +140,7 @@ export function PrescriptionScreen() {
               <P className="text-[10px] font-bold uppercase tracking-[.08em] text-ink-400">Date issued</P>
               <P className="mt-1.5 text-body-lg font-semibold text-ink-900">{prescription.date}</P>
               <P className="text-caption text-ink-500">{prescription.time}</P>
-              <P className="mt-0.5 text-caption text-ink-400">Video consultation</P>
+              <P className="mt-0.5 text-caption text-ink-400">{MODE_LABEL[prescription.mode ?? 'video']}</P>
             </Div>
           </Div>
 
@@ -241,11 +250,11 @@ export function PrescriptionScreen() {
 
       <StickyBar>
         <Div className="flex-row gap-2.5">
+          <Button variant="tertiary" block={false} className="w-[54px] !px-0" aria-label="Download PDF" loading={downloading} onClick={download}>
+            <Download className="h-[18px] w-[18px]" strokeWidth={2.2} />
+          </Button>
           {!LIVE && (
             <>
-              <Button variant="tertiary" block={false} className="w-[54px] !px-0" aria-label="Download" onClick={download}>
-                <Download className="h-[18px] w-[18px]" strokeWidth={2.2} />
-              </Button>
               <Button variant="tertiary" block={false} className="w-[54px] !px-0" aria-label="Share" onClick={share}>
                 <Share2 className="h-[18px] w-[18px]" strokeWidth={2.2} />
               </Button>
@@ -390,5 +399,65 @@ export function PrescriptionHistoryScreen() {
         </Div>
       </Div>
     </Screen>
+  )
+}
+
+const MODE_LABEL: Record<string, string> = { video: 'Video consultation', audio: 'Audio consultation', clinic: 'In-clinic consultation' }
+
+/** After an in-clinic visit: the pharmacy the prescription went to, so the patient knows where to collect. */
+function PharmacyCard({ pharmacy }: { pharmacy: SharedPharmacy }) {
+  const collectedOn = pharmacy.dispensedAt
+    ? new Date(pharmacy.dispensedAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })
+    : null
+  const state =
+    pharmacy.status === 'dispensed'
+      ? { tone: 'bg-vital-50 text-vital-700', label: 'Collected' }
+      : pharmacy.status === 'withdrawn'
+        ? { tone: 'bg-critical-50 text-critical-700', label: 'Withdrawn by your doctor' }
+        : pharmacy.status === 'viewed'
+          ? { tone: 'bg-brand-50 text-brand-700', label: 'Seen by the pharmacy' }
+          : { tone: 'bg-brand-50 text-brand-700', label: 'Sent' }
+  const open = pharmacy.status === 'new' || pharmacy.status === 'viewed'
+  return (
+    <Div className="mb-3 rounded-card bg-white p-4 shadow-card">
+      <Div className="flex-row items-start gap-3">
+        <Span className="flex-col h-[38px] w-[38px] shrink-0 items-center justify-center rounded-tile bg-brand-50">
+          <Building2 className="h-[18px] w-[18px] text-brand-600" strokeWidth={2.1} />
+        </Span>
+        <Div className="min-w-0 flex-1">
+          <Div className="flex-row items-center justify-between gap-2">
+            <P className="text-[10px] font-bold uppercase tracking-[.08em] text-ink-400">Sent to pharmacy</P>
+            <Span className={`rounded-full px-2 py-[2px] text-[10px] font-bold ${state.tone}`}>
+              {pharmacy.status === 'dispensed' ? <Check className="h-[10px] w-[10px]" strokeWidth={2.6} /> : null} {state.label}
+            </Span>
+          </Div>
+          <P className="mt-1 text-body-lg font-semibold text-ink-900">{pharmacy.name}</P>
+          {pharmacy.address ? (
+            <Div className="mt-0.5 flex-row items-start gap-1.5">
+              <MapPin className="mt-[2px] h-[12px] w-[12px] shrink-0 text-ink-400" strokeWidth={2.2} />
+              <P className="flex-1 text-caption leading-[16px] text-ink-500">{pharmacy.address}</P>
+            </Div>
+          ) : null}
+          <P className="mt-1.5 text-caption leading-[16px] text-ink-500">
+            {pharmacy.status === 'withdrawn'
+              ? 'The pharmacy has been told not to dispense it.'
+              : pharmacy.status === 'dispensed'
+                ? `The pharmacy handed over your medicines${collectedOn ? ` on ${collectedOn}` : ''}.`
+                : 'Your doctor sent this prescription to the nearest KDC+ partner pharmacy. Show the prescription code there to collect your medicines. They may call you to check when you’ll come.'}
+          </P>
+          {pharmacy.phone && open ? (
+            <Button
+              variant="tertiary"
+              block={false}
+              className="mt-2.5 self-start"
+              icon={<Phone className="h-[14px] w-[14px]" strokeWidth={2.2} />}
+              onClick={() => void Linking.openURL(`tel:${pharmacy.phone!.replace(/[^\d+]/g, '')}`).catch(() => showToast('Call the pharmacy', 'info', pharmacy.phone!))}
+            >
+              Call pharmacy
+            </Button>
+          ) : null}
+        </Div>
+      </Div>
+    </Div>
   )
 }

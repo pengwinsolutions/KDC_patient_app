@@ -429,7 +429,7 @@ export function PaymentProcessingScreen() {
   // Cash on delivery places the order without taking a payment: don't say "paying" or "Cashfree".
   const cash = LIVE && (inflight ? !inflight.hold.online : (intent?.kind === 'pharmacy' || (intent?.kind === 'diagnostic' && intent.method === 'Home Collection')) && cashChosen)
   // A free booking (a free follow-up or a KDC+ Plus member's consultation): nothing is paid now or later.
-  const nothingDue = cash && (inflight?.hold.amount ?? intent?.amount) === 0
+  const nothingDue = (cash || consultation !== null) && (inflight?.hold.amount ?? intent?.amount) === 0
 
   // Android back would drop the patient on the bill with the charge still running (and a Pay
   // button to press again): it's held until the payment settles, as the screen asks.
@@ -522,7 +522,15 @@ export function CancelledScreen() {
 
       <StickyBar>
         <Div className="gap-2.5">
-          <Button onClick={() => nav.navigate('doctor-profile', { tab: 'doctors' })}>Book again</Button>
+          {/* The cancelled appointment's doctor, not whichever doctor was last browsed. */}
+          <Button
+            onClick={() => {
+              if (cancelled?.doctorId) useBooking.getState().selectDoctor(cancelled.doctorId)
+              nav.navigate('doctor-profile', { tab: 'doctors' })
+            }}
+          >
+            Book again
+          </Button>
           <Button variant="text" onClick={() => nav.navigate('help')}>
             Need help with this refund?
           </Button>

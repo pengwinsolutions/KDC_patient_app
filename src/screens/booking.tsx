@@ -67,10 +67,11 @@ import {
 } from '../domain/schedule'
 import { LIVE } from '../services/config'
 import { modeOn, useAppConfig, useFeature, useOnlinePayments } from '../store/appConfig'
-import { useConsultPrice, useConsultPriceQuery, useEarliestSlots, useMonthAvailability, useSlots } from '../hooks/useCare'
-import { careRules, groupSlots } from '../services/live/doctors'
+import { useConsultPriceQuery, useEarliestSlots, useMonthAvailability, useSlots } from '../hooks/useCare'
+import { careRules, groupSlots, memberPerks } from '../services/live/doctors'
 import { labBookingPrice } from '../domain/labPrice'
 import { selfMemberId } from '../services/live/me'
+import { PendingReportsCard, PostBookingReports } from './visit-reports'
 import { errorMessage } from '../services/errors'
 import { useProfile } from '../store/profile'
 import { plural } from '../domain/plural'
@@ -109,8 +110,41 @@ function BookingDoctorStrip() {
   )
 }
 
+/** Live: an active KDC+ Plus member whose consultations are free (Settings → member free consultations). */
+function useMemberFreeConsult(): boolean {
+  const pricing = usePricing()
+  return LIVE && pricing.active && memberPerks.freeConsultations
+}
+
+/** The consultation being booked, as the checkout runs it (shared by the summary's free confirm and the payment screen). */
+function consultationIntent(
+  d: ReturnType<typeof useSelectedDoctor>,
+  booking: ReturnType<typeof useBooking.getState>,
+  patient: Parameters<typeof patientLabel>[0] | undefined,
+  bill: Extract<PaymentIntent, { kind: 'consultation' }>['bill'],
+  total: number,
+  discountLabel?: string,
+): PaymentIntent {
+  return {
+    amount: total,
+    kind: 'consultation',
+    title: d.name,
+    subtitle: `${formatShort(booking.date)} · ${booking.time}`,
+    doctorId: d.id,
+    mode: booking.mode,
+    date: booking.date,
+    time: booking.time!,
+    location: booking.mode === 'clinic' ? (LIVE ? d.hospital || d.clinicAddress || undefined : getClinic(booking.clinicId).name) : undefined,
+    patientLabel: patient ? patientLabel(patient) : '',
+    bill,
+    discountLabel,
+  }
+}
+
 function Steps({ active }: { active: number }) {
-  const labels = ['Type', 'Date', 'Slot', 'Pay']
+  // A KDC+ Plus member's consultation is free: the last step confirms, it doesn't take a payment.
+  const memberFree = useMemberFreeConsult()
+  const labels = ['Type', 'Date', 'Slot', memberFree ? 'Confirm' : 'Pay']
   return (
     <Div className="flex-row items-center gap-1.5 bg-white px-5 pb-3.5 pt-3">
       {labels.map((l, i) => (
@@ -596,7 +630,8 @@ export function SummaryScreen() {
   const listFee = d.fees[booking.mode]
   /* Live: the server prices the booking (a free follow-up, the KDC+ Plus rate, the platform fee),
      so what is shown here is what will be charged. The local estimate covers loading and demo. */
-  const server = useConsultPrice(d.id, booking.patientId, booking.mode, booking.date, booking.time)
+  const priceQuery = useConsultPriceQuery(d.id, booking.patientId, booking.mode, booking.date, booking.time)
+  const server = priceQuery.data ?? null
   const estimate = pricing.bill(listFee, 'consultations', platformFee())
   const fee = server ? server.fee : listFee
   const platform = server ? server.platformFee : platformFee()
@@ -608,6 +643,23 @@ export function SummaryScreen() {
   const patient = family.find((m) => m.id === patientId) ?? (LIVE ? family.find((m) => m.primary) : family[0])
   const patientValue = patient ? (patient.primary ? `${patient.name} (Self)` : patientLabel(patient)) : `${holderName} (Self)`
   const ModeIcon = MODE[booking.mode].Icon
+  /* Live: the server's word decides (it also knows a free follow-up). Until it answers, an active member
+     whose plan covers consultations is shown as covered, so a subscriber never sees a fee flash up. */
+  const memberFree = useMemberFreeConsult()
+  // If the price can't be fetched, don't wait on it forever: the payment screen asks again (with a retry).
+  // (Not while the query can't run, e.g. no member id yet: then the payment screen prices it.)
+  const free = LIVE && (server ? server.free : memberFree && !priceQuery.isError && priceQuery.fetchStatus !== 'idle')
+  const freeLabel = server?.isFollowUp ? 'Free follow-up' : 'Covered by KDC+ Plus'
+  /* A free booking skips the payment screen: confirm it here (the checkout books it without a payment). */
+  const confirmFree = () => {
+    if (!server?.free) return
+    if (!booking.time) {
+      showToast('Choose a time slot first', 'caution')
+      return
+    }
+    useCheckout.getState().start(consultationIntent(d, booking, patient, { ...estimate, discount: server.memberDiscount, total: server.total }, server.total, server.discountLabel ?? undefined))
+    nav.navigate('st-payment-processing')
+  }
 
   return (
     <Screen background="bg-canvas" padBottom={false}>
@@ -649,6 +701,9 @@ export function SummaryScreen() {
           </Div>
         </Card>
 
+        {/* Live: reports for the doctor, uploaded once the booking is confirmed. */}
+        {LIVE && patientId ? <PendingReportsCard bookingFor={`${d.id}:${patientId}`} memberId={patientId} doctorName={d.name} /> : null}
+
         {server?.isFollowUp && (
           <Banner
             tone="success"
@@ -658,23 +713,23 @@ export function SummaryScreen() {
           />
         )}
 
-        {server?.memberFree && (
+        {!server?.isFollowUp && (server ? server.memberFree || (server.free && pricing.active) : free) && (
           <Banner
             tone="success"
             icon={<Tag className="h-[16px] w-[16px]" strokeWidth={2.2} />}
             title="Free with KDC+ Plus"
-            body="Your subscription covers this consultation: no consultation fee, no platform fee and nothing to pay."
+            body="Your subscription covers this consultation: no consultation fee, no platform fee and no payment step."
           />
         )}
 
-        {!pricing.active && !server?.isFollowUp && (
+        {!pricing.active && !server?.isFollowUp && !free && (
           <PlusUpsell amount={listFee} area="consultations" onJoin={() => nav.navigate('membership')} />
         )}
 
         <Card elevation="tile">
-          <P className="mb-1.5 text-title-sm text-ink-900">Payment details</P>
+          <P className="mb-1.5 text-title-sm text-ink-900">{free ? 'Price details' : 'Payment details'}</P>
           <KeyValue label="Consultation fee" value={server?.isFollowUp ? 'Free follow-up' : rupee(fee)} tone={server?.isFollowUp ? 'success' : 'default'} />
-          <KeyValue label="Platform fee" value={server?.isFollowUp ? rupee(0) : rupee(platform)} />
+          <KeyValue label="Platform fee" value={free && platform === 0 ? 'Waived' : server?.isFollowUp ? rupee(0) : rupee(platform)} tone={free && platform === 0 ? 'success' : 'default'} />
           {server ? (
             discount > 0 && <KeyValue label={server.discountLabel ?? 'KDC+ Plus'} value={`− ${rupee(discount)}`} tone="success" />
           ) : (
@@ -682,13 +737,13 @@ export function SummaryScreen() {
           )}
           <Divider className="my-2.5" />
           <Div className="flex-row items-baseline justify-between">
-            <Span className="text-title-sm text-ink-900">Total payable</Span>
-            <Span className="font-display text-[22px] font-extrabold tabular-nums text-ink-900">{rupee(total)}</Span>
+            <Span className="text-title-sm text-ink-900">{free ? 'You pay' : 'Total payable'}</Span>
+            <Span className={`font-display text-[22px] font-extrabold tabular-nums ${free ? 'text-vital-700' : 'text-ink-900'}`}>{free ? rupee(0) : rupee(total)}</Span>
           </Div>
-          <P className="mt-1 text-caption text-ink-400">Inclusive of all taxes</P>
+          <P className="mt-1 text-caption text-ink-400">{free ? freeLabel : 'Inclusive of all taxes'}</P>
         </Card>
 
-        {pricing.active && discount > 0 && (
+        {pricing.active && discount > 0 && !free && (
           <Btn
             onPress={() => nav.navigate('membership-manage')}
             className="tap flex-row w-full items-center gap-3 rounded-card bg-white p-4 shadow-tile"
@@ -705,31 +760,56 @@ export function SummaryScreen() {
           </Btn>
         )}
 
-        <Banner
-          tone="brand"
-          icon={<Info className="h-[16px] w-[16px]" strokeWidth={2.2} />}
-          title={`Free cancellation until ${booking.time ? freeCancelUntil(booking.time) : ''}`}
-          body={
-            LIVE
-              ? `Cancel up to ${careRules.freeCancelMinutes} minutes before the appointment for a full refund to the original payment method.`
-              : 'Cancel up to one hour before the appointment for a full refund to the original payment method.'
-          }
-          action="Cancellation & Refund Policy"
-          onAction={() => openLegal('refund')}
-        />
+        {/* Cancellation terms: when it's free to cancel, what happens, and the full policy one tap away. */}
+        <Card elevation="tile" padded={false}>
+          <Div className="flex-row items-start gap-3.5 p-4">
+            <Span className="flex-col h-[40px] w-[40px] shrink-0 items-center justify-center rounded-[12px] bg-vital-50">
+              <ShieldCheck className="h-[19px] w-[19px] text-vital-600" strokeWidth={2.2} />
+            </Span>
+            <Div className="min-w-0 flex-1">
+              <P className="text-title-sm text-ink-900">Free cancellation</P>
+              {booking.time ? (
+                <P className="mt-0.5 text-body-sm font-semibold text-vital-700">Until {freeCancelUntil(booking.time)}, {formatShort(booking.date)}</P>
+              ) : null}
+              <P className="mt-1.5 text-body-sm leading-[19px] text-ink-500">
+                {free
+                  ? `Plans change? Cancel up to ${careRules.freeCancelMinutes} minutes before the appointment at no cost, and the slot goes back to the doctor.`
+                  : LIVE
+                  ? `Cancel up to ${careRules.freeCancelMinutes} minutes before the appointment for a full refund to your original payment method.`
+                  : 'Cancel up to one hour before the appointment for a full refund to your original payment method.'}
+              </P>
+            </Div>
+          </Div>
+          <Divider />
+          <Btn
+            onPress={() => openLegal('refund')}
+           
+            className="tap flex-row items-center justify-between px-4 py-3.5"
+          >
+            <Span className="flex-row items-center gap-2 text-body-sm font-semibold text-brand-700">
+              <Info className="h-[15px] w-[15px] text-brand-600" strokeWidth={2.2} /> Cancellation & Refund Policy
+            </Span>
+            <ChevronRight className="h-[17px] w-[17px] text-ink-300" strokeWidth={2.4} />
+          </Btn>
+        </Card>
       </Div>
 
       <StickyBar>
         <Div className="mb-3 flex-row items-end justify-between">
           <Div>
-            <P className="text-caption text-ink-400">Total payable</P>
-            <P className="font-display text-[21px] font-extrabold leading-none tabular-nums text-ink-900">{rupee(total)}</P>
+            <P className="text-caption text-ink-400">{free ? 'You pay' : 'Total payable'}</P>
+            <P className={`font-display text-[21px] font-extrabold leading-none tabular-nums ${free ? 'text-vital-700' : 'text-ink-900'}`}>{free ? rupee(0) : rupee(total)}</P>
           </Div>
           <Span className="flex-row items-center gap-1 text-caption text-ink-400">
-            <Lock className="h-[11px] w-[11px]" strokeWidth={2.4} /> {server?.free ? 'Nothing to pay' : 'Secure payment'}
+            {free ? <Tag className="h-[11px] w-[11px] text-vital-600" strokeWidth={2.4} /> : <Lock className="h-[11px] w-[11px]" strokeWidth={2.4} />} {free ? freeLabel : 'Secure payment'}
           </Span>
         </Div>
-        <Button onClick={() => nav.navigate('payment')}>{server?.free ? 'Continue' : 'Proceed to Payment'}</Button>
+        {free ? (
+          // Free: booked straight from here. Waits for the server's price so nothing is booked on a guess.
+          <Button disabled={!server} onClick={confirmFree}>{server ? 'Confirm booking' : 'Checking your plan…'}</Button>
+        ) : (
+          <Button onClick={() => nav.navigate('payment')}>Proceed to Payment</Button>
+        )}
       </StickyBar>
 
       <PatientPickerSheet
@@ -1065,6 +1145,10 @@ export function SuccessScreen() {
   const dateLabel = lastBooked ? lastBooked.date.replace(/ \d{4}$/, '') : formatShort(booking.date)
   const time = lastBooked?.time ?? booking.time
   const bookingId = lastBooked?.bookingId ?? (LIVE ? useAppointments.getState().lastBookedId ?? '' : 'KDC2410A4821')
+  // The appointment the queued reports go to, and who it's for (as the summary keyed them).
+  const apptCode = lastBooked?.id ?? (LIVE ? useAppointments.getState().lastBookedId ?? '' : '')
+  const memberId = lastBooked?.memberId || booking.patientId || String(selfMemberId ?? '')
+  const reportsCtx = React.useMemo(() => ({ code: apptCode, memberId, editable: true }), [apptCode, memberId])
   return (
     <Screen background="bg-white" padBottom={false}>
       <Div className=" flex-1 flex-col px-6 pb-[150px]">
@@ -1132,12 +1216,19 @@ export function SuccessScreen() {
           </Div>
         </Card>
 
+        {/* Live: uploads what was added on the summary, then lets the patient add more. */}
+        {LIVE && apptCode ? (
+          <Div className="mt-5">
+            <PostBookingReports ctx={reportsCtx} bookingFor={`${lastBooked?.doctorId ?? booking.doctorId}:${memberId}`} doctorName={d.name} />
+          </Div>
+        ) : null}
+
         <Div className="mt-5 rounded-card bg-brand-50 p-4">
           <P className="text-body-sm font-bold text-brand-700">What happens next</P>
           <Div className="mt-2.5 gap-2">
             {[
               'You’ll get a reminder 30 minutes before the consultation.',
-              'Join the waiting room 5 minutes early to test your camera and mic.',
+              mode === 'clinic' ? 'Reach the clinic 10 minutes early and show your booking ID at the desk.' : 'Join the waiting room 5 minutes early to test your camera and mic.',
               'Your prescription appears in KDC+ as soon as the consultation ends.',
             ].map((t) => (
               <Div key={t} className="flex-row gap-2.5 text-body-sm leading-[19px] text-brand-700/90">
@@ -1151,19 +1242,27 @@ export function SuccessScreen() {
 
       <StickyBar>
         <Div className="gap-2.5">
-          <Button onClick={() => nav.navigate('appointment-detail', { params: { id: lastBooked?.id } })}>
+          {/* Live: the booking may not be in the list yet (the reload after paying failed); the detail screen loads it by code. */}
+          <Button onClick={() => nav.navigate('appointment-detail', { params: { id: lastBooked?.id ?? (LIVE ? bookingId || undefined : undefined) } })}>
             View Appointment
           </Button>
-          <Button
-            variant="tertiary"
-            onClick={() => {
-              showToast('Added to Calendar', 'success', `${dateLabel} · ${time}`)
-              nav.resetTo('home', 'home')
-            }}
-            icon={<CalendarPlus className="h-[17px] w-[17px]" strokeWidth={2.2} />}
-          >
-            Add to Calendar
-          </Button>
+          {/* Live: there is no calendar integration, so don't claim one; just go home. */}
+          {LIVE ? (
+            <Button variant="tertiary" onClick={() => nav.resetTo('home', 'home')}>
+              Back to Home
+            </Button>
+          ) : (
+            <Button
+              variant="tertiary"
+              onClick={() => {
+                showToast('Added to Calendar', 'success', `${dateLabel} · ${time}`)
+                nav.resetTo('home', 'home')
+              }}
+              icon={<CalendarPlus className="h-[17px] w-[17px]" strokeWidth={2.2} />}
+            >
+              Add to Calendar
+            </Button>
+          )}
         </Div>
       </StickyBar>
     </Screen>

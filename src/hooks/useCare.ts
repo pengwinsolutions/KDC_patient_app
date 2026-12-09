@@ -14,6 +14,7 @@ import { getSession } from '../services/live/consultations'
 import { loadPrescription, useRxDocs } from '../services/live/prescriptions'
 import { priceAppointment } from '../services/live/appointments'
 import { selfMemberId } from '../services/live/me'
+import { useMembership } from '../store/membership'
 
 /** Loads a doctor's full profile (about, qualifications, clinic) into the catalogue. */
 export const useDoctorDetail = (code: string) =>
@@ -113,8 +114,10 @@ export function useConsultPrice(doctorCode: string, patientId: string, mode: Con
 /** The same price query with its state, so Pay can wait for the server's figure (and offer a retry when it fails). */
 export function useConsultPriceQuery(doctorCode: string, patientId: string, mode: ConsultMode, date: CalendarDate, time: string | null | undefined) {
   const memberId = Number(patientId || selfMemberId || 0)
+  // The membership is part of the price: buying (or losing) KDC+ Plus reprices the booking at once, not after the cache ages.
+  const membership = useMembership((m) => `${m.status}:${m.code ?? ''}`)
   return useQuery({
-    queryKey: ['consult-price', doctorCode, memberId, mode, toIso(date), time],
+    queryKey: ['consult-price', doctorCode, memberId, mode, toIso(date), time, membership],
     queryFn: () => priceAppointment({ doctorCode, memberId, mode, date, time: time! }),
     enabled: LIVE && Boolean(doctorCode) && Boolean(time) && memberId > 0,
     staleTime: 30_000,

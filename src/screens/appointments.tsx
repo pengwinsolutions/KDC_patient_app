@@ -34,6 +34,7 @@ import { careRules } from '../services/live/doctors'
 import { PayNowCard } from '../components/ui/PayNowCard'
 import { useCall } from '../store/call'
 import { syncOne } from '../services/live/sync'
+import { VisitReportsCard } from './visit-reports'
 
 /**
  * Live: the server's appointments (and prescriptions), reloaded when the list opens, every 30 s
@@ -230,7 +231,12 @@ export function AppointmentDetailScreen() {
   const { Icon, verb } = MODE[a.mode]
   const total = a.fee + a.platformFee - a.discount
   const upcoming = isUpcoming(a)
-  const payment = LIVE ? PAYMENT_LABEL[a.paymentStatus ?? ''] ?? { label: 'Paid', tone: 'success' as const } : null
+  // Waived: a free follow-up, or a KDC+ Plus member's free consultation (the fee shows as the member discount).
+  const payment = LIVE
+    ? a.paymentStatus === 'waived' && a.discount > 0
+      ? { label: 'Free with KDC+ Plus', tone: 'success' as const }
+      : PAYMENT_LABEL[a.paymentStatus ?? ''] ?? { label: 'Paid', tone: 'success' as const }
+    : null
   const canReschedule = LIVE ? Boolean(a.canReschedule) : upcoming
   const canCancel = LIVE ? Boolean(a.canCancel) : upcoming
   const rate = () => {
@@ -379,6 +385,11 @@ export function AppointmentDetailScreen() {
           </Div>
         </Card>
 
+        {/* Live: reports the patient shares with the doctor for this visit (until it ends). */}
+        {LIVE && a.id && a.status !== 'cancelled' && (
+          <VisitReportsCard ctx={{ code: a.id, memberId: a.memberId, editable: upcoming || a.status === 'in-progress' }} doctorName={d.name} />
+        )}
+
         {/* Payment */}
         <Card elevation="tile">
           <Div className="mb-2 flex-row items-center justify-between">
@@ -419,7 +430,8 @@ export function AppointmentDetailScreen() {
           />
         )}
 
-        {canCancel && (
+        {/* Live: only a paid booking has a fee to keep; cancelling an unpaid hold or a free booking costs nothing. */}
+        {canCancel && (!LIVE || a.paymentStatus === 'paid') && (
           <Banner
             tone="caution"
             icon={<AlertTriangle className="h-[16px] w-[16px]" strokeWidth={2.2} />}

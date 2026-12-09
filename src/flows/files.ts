@@ -9,9 +9,10 @@
  * - Android has no built-in way to hand an in-memory PDF to another app; that needs a
  *   native file module (react-native-blob-util). Until then it says so plainly.
  */
-import { Platform, Share } from 'react-native'
+import { Linking, Platform, Share } from 'react-native'
 import { create } from 'zustand'
 import { api, download, type DownloadedFile } from '../services/live/http'
+import { API_CONFIG } from '../services/config'
 import { invoiceNumberFor } from '../services/live/payments'
 import { errorMessage, ServiceError } from '../services/errors'
 import { showToast } from '../store/toast'
@@ -84,11 +85,33 @@ export async function openDocument(id: number | string) {
   }
 }
 
+/**
+ * "Download" on a prescription. iOS: the PDF goes to the share sheet (preview, Save to
+ * Files, WhatsApp…). Android can't hand an in-memory PDF to another app, so the server
+ * issues a 5-minute signed link and the phone's browser downloads it to Downloads.
+ */
+export async function downloadPrescription(code: string, os: string = Platform.OS) {
+  const fallback = 'We couldn’t download the prescription. Please try again.'
+  if (os === 'ios') return openFileOrToast(filePaths.prescription(code), `Prescription-${code}.pdf`, fallback)
+  if (useFileViewer.getState().opening) return
+  useFileViewer.setState({ opening: filePaths.prescription(code) })
+  try {
+    const link = await api.post<{ path: string }>(`patient/prescriptions/${encodeURIComponent(code)}/download-link`)
+    await Linking.openURL(`${API_CONFIG.baseUrl}/${link.path}`)
+    showToast('Downloading your prescription', 'success', `Prescription-${code}.pdf · it’ll be in Downloads`)
+  } catch (e) {
+    showToast(errorMessage(e, fallback), 'critical')
+  } finally {
+    useFileViewer.setState({ opening: null })
+  }
+}
+
 /* --------------------------------------------------------------- Paths */
 
 export const filePaths = {
   labReport: (code: string, fileId: number | string) => `patient/reports/${encodeURIComponent(code)}/files/${fileId}`,
   invoice: (number: string) => `patient/invoices/${encodeURIComponent(number)}/pdf`,
+  prescription: (code: string) => `patient/prescriptions/${encodeURIComponent(code)}/pdf`,
   file: (fileId: number | string) => `files/${fileId}/content`,
   ticketAttachment: (code: string, fileId: number | string) => `me/support-tickets/${encodeURIComponent(code)}/attachments/${fileId}`,
 }

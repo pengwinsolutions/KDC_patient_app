@@ -341,14 +341,21 @@ export function Banner({
     brand: 'bg-brand-50 text-brand-700',
     success: 'bg-vital-50 text-vital-700',
   }[tone]
+  // A short action sits beside a one-line banner; anything longer goes under the text so it never squeezes it.
+  const inline = Boolean(action) && !body && action!.length <= 14
   return (
     <Div className={`flex-row items-start gap-3 rounded-tile p-3.5 ${tones}`}>
       {icon && <Span className="mt-[1px] shrink-0">{icon}</Span>}
       <Div className="min-w-0 flex-1">
         <P className="text-body-sm font-semibold">{title}</P>
         {body && <P className="mt-0.5 text-body-sm leading-[18px] opacity-80">{body}</P>}
+        {action && !inline && (
+          <Btn onPress={onAction} className="tap mt-2 self-start text-body-sm font-bold underline">
+            {action}
+          </Btn>
+        )}
       </Div>
-      {action && (
+      {action && inline && (
         <Btn onPress={onAction} className="tap shrink-0 text-body-sm font-bold underline">
           {action}
         </Btn>
