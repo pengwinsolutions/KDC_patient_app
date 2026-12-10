@@ -94,7 +94,8 @@ export function startMs(a: Appointment): number | null {
  * hasn't marked it). Not upcoming any more; shown apart until the doctor updates it.
  */
 export function isOverdue(a: Appointment, now = Date.now()): boolean {
-  if (!LIVE || a.status !== 'confirmed') return false
+  // A patient in the waiting room for a late doctor hasn't missed the visit.
+  if (!LIVE || a.status !== 'confirmed' || a.waitingRoom) return false
   const start = startMs(a)
   return start !== null && start + JOIN_GRACE_MINUTES * 60_000 < now
 }

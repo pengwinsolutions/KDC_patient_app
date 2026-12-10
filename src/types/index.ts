@@ -184,6 +184,8 @@ export interface Appointment {
   prescriptionPending?: boolean
   /** Live: the doctor started the consultation and the call is still running (the patient can rejoin). */
   callLive?: boolean
+  /** Live: the patient has been in the waiting room (server status 'waiting') and the doctor hasn't started yet. */
+  waitingRoom?: boolean
   /** Live: a slot held for payment that hasn't been paid (pending_payment): Pay now or cancel. */
   paymentRequired?: boolean
   /** Live: when that hold lapses (ISO). */

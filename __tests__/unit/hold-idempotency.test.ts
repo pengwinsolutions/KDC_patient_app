@@ -86,3 +86,34 @@ describe('the create call’s Idempotency-Key', () => {
     expect(post.mock.calls.at(-1)).toHaveLength(2)
   })
 })
+
+describe('prescription uploads sent with a medicine order', () => {
+  const { useUploads } = require('../../src/store/uploads') as typeof import('../../src/store/uploads')
+  const { useCart } = require('../../src/store/cart') as typeof import('../../src/store/cart')
+  const placed = {
+    code: 'KDC-PH-9', status: 'placed', stage: 'Order confirmed', bill: { subtotal: 120, memberSaving: 0, deliveryFee: 0, total: 120 },
+    paymentMethod: 'cod', paymentStatus: 'pending', paidVia: null, paymentRequired: false, deliverySlot: '26 Nov, 9 AM–12 PM',
+    address: { line: '1 Road', area: 'Banjara Hills' }, rxRequired: true, rxVerified: false, rider: null, placedAt: '2026-11-25T08:00:00.000Z',
+    deliveredAt: null, cancellation: null, lines: [{ medicineCode: 'MED-1', name: 'Dolo 650', qty: 1, unitPrice: 120 }], itemCount: 1, pharmacy: { name: 'Apollo' },
+  }
+  const order = { kind: 'pharmacy' as const, amount: 120, title: 'Medicine order', subtitle: '', lines: [{ medicineId: 'MED-1', qty: 1 }], address: '', slot: 'Tomorrow, 9–12 PM', bill: { base: 120, platformFee: 0, discount: 0, total: 120 }, itemCount: 1 }
+
+  it('are not sent again with the next order once the server attached them', async () => {
+    useUploads.setState({ items: [{ id: 'up1', name: 'rx.jpg', size: '1 MB', kind: 'image', progress: 100, status: 'done', fileId: 101 }] })
+    useCart.setState({ prescription: { source: 'upload', uploadId: 'up1', label: 'rx.jpg' } as never })
+    post.mockResolvedValueOnce(placed)
+    await flows.holdPharmacy(order, false)
+    expect(post).toHaveBeenLastCalledWith('patient/pharmacy/orders', expect.objectContaining({ prescriptionFileIds: [101] }))
+    expect(useUploads.getState().items).toEqual([])
+    expect(useCart.getState().prescription).toBeNull()
+  })
+
+  it('stay when the order wasn’t created', async () => {
+    useUploads.setState({ items: [{ id: 'up2', name: 'rx.jpg', size: '1 MB', kind: 'image', progress: 100, status: 'done', fileId: 102 }] })
+    useCart.setState({ prescription: { source: 'upload', uploadId: 'up2', label: 'rx.jpg' } as never })
+    post.mockRejectedValueOnce(new ServiceError('invalid', 'Out of stock'))
+    await expect(flows.holdPharmacy(order, false)).rejects.toThrow()
+    expect(useUploads.getState().items).toHaveLength(1)
+    expect(useCart.getState().prescription).not.toBeNull()
+  })
+})

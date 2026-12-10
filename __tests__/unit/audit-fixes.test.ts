@@ -131,6 +131,19 @@ describe('unpaid appointment holds', () => {
   })
 })
 
+describe('a patient who entered the waiting room early', () => {
+  it('stays upcoming (not "In progress" or "Not completed") while the doctor is late', async () => {
+    const { isOverdue, isUpcoming } = require('../../src/store/appointments') as typeof import('../../src/store/appointments')
+    const startsAt = new Date(Date.now() - 40 * 60_000).toISOString()
+    get.mockImplementation(async (path: string) => (path.includes('scope=upcoming') ? { rows: [view({ code: 'W1', status: 'waiting', startsAt, lateMinutes: 45 })] } : { rows: [] }))
+    const [a] = await listAppointments()
+    expect(a).toMatchObject({ status: 'confirmed', waitingRoom: true, lateMinutes: 45 })
+    expect(a.callLive).toBeUndefined()
+    expect(isOverdue(a)).toBe(false)
+    expect(isUpcoming(a)).toBe(true)
+  })
+})
+
 describe('paging', () => {
   it('reads every page until a short one', async () => {
     const pages = [{ rows: Array(50).fill(1), total: 70 }, { rows: Array(20).fill(2), total: 70 }]

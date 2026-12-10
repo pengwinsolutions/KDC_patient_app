@@ -159,10 +159,10 @@ const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', '
 export function deliveryWindow(stored: string, now: Date = new Date()): string {
   const m = /^(\d{1,2}) ([A-Z][a-z]{2}), (.+)$/.exec(stored)
   if (!m) return stored.replace(', ', ' · ')
+  // The stored date is the platform's (IST) calendar day, so today and tomorrow are taken in IST, not the phone's zone.
   const day = (offset: number) => {
-    const d = new Date(now)
-    d.setDate(d.getDate() + offset)
-    return `${d.getDate()} ${MONTHS[d.getMonth()]}`
+    const d = new Date(now.getTime() + 5.5 * 3_600_000 + offset * 86_400_000)
+    return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}`
   }
   const date = `${m[1]} ${m[2]}`
   const label = date === day(0) ? 'Today' : date === day(1) ? 'Tomorrow' : date

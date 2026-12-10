@@ -43,6 +43,19 @@ function cartPrescriptions(): { prescriptionCodes?: string[]; prescriptionFileId
 }
 
 /**
+ * The server attaches uploaded files to the order it creates, and refuses a file already used. Once
+ * an order holds them they leave the phone's list (no DELETE: they belong to that order now), so a
+ * later order, or a retry after a cancelled payment, doesn't send them again and fail with 422.
+ */
+function forgetSentUploads(fileIds: number[] | undefined) {
+  if (!fileIds?.length) return
+  const sent = new Set(fileIds)
+  const gone = useUploads.getState().items.filter((u) => u.fileId && sent.has(u.fileId))
+  useUploads.setState((s) => ({ items: s.items.filter((u) => !gone.includes(u)) }))
+  for (const u of gone) useCart.getState().clearPrescriptionIf(u.id)
+}
+
+/**
  * `idempotencyKey` (one per purchase attempt, flows-payment.ts) makes a retry after a timeout return
  * the first order instead of placing a second one.
  */
@@ -65,6 +78,7 @@ export async function holdPharmacy(intent: Extract<PaymentIntent, { kind: 'pharm
       }
       throw e
     })
+  forgetSentUploads(body.prescriptionFileIds)
   const mapped = toPharmacyOrder(order)
   useOrders.getState().upsertPharmacy(mapped)
   return {

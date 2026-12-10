@@ -154,16 +154,36 @@ export function toAddress(a: AddressView): Address {
     id: String(a.id),
     label: titleCase(a.label) as Address['label'],
     line: a.line,
-    area: `${a.area}${a.pincode ? `${PIN_SEPARATOR}${a.pincode}` : ''}`,
+    area: `${withCity(a.area, a.city)}${a.pincode ? `${PIN_SEPARATOR}${a.pincode}` : ''}`,
     phone: formatMobile(a.phone),
     isDefault: a.isDefault,
     ...(a.city ? { city: a.city } : {}),
   }
 }
 
+/** The form's one "Area and city" field: the area, then the city unless the area already ends with it. */
+function withCity(area: string, city: string | null): string {
+  const c = city?.trim()
+  return c && !area.trim().toLowerCase().endsWith(c.toLowerCase()) ? `${area}, ${c}` : area
+}
+
+/**
+ * Splits "Banjara Hills, Hyderabad" back into area and city: the server needs the city to route a
+ * medicine order to a pharmacy there. No comma: the address's known city, if any.
+ */
+function splitCity(text: string, known?: string): { area: string; city?: string } {
+  const t = text.trim()
+  const i = t.lastIndexOf(',')
+  const area = i > 0 ? t.slice(0, i).trim() : ''
+  const city = i > 0 ? t.slice(i + 1).trim() : ''
+  if (area.length >= 3 && city.length >= 2 && city.length <= 80) return { area, city }
+  return { area: t, ...(known?.trim() ? { city: known.trim() } : {}) }
+}
+
 function addressBody(a: Omit<Address, 'id' | 'isDefault'>) {
-  const [area, pincode] = a.area.split(PIN_SEPARATOR)
-  return { label: lower(a.label), line: a.line.trim(), area: (area ?? '').trim(), pincode: (pincode ?? '').trim(), phone: normalizeMobile(a.phone) }
+  const [text, pincode] = a.area.split(PIN_SEPARATOR)
+  const { area, city } = splitCity(text ?? '', a.city)
+  return { label: lower(a.label), line: a.line.trim(), area, ...(city ? { city } : {}), pincode: (pincode ?? '').trim(), phone: normalizeMobile(a.phone) }
 }
 
 export const loadAddresses = async () => (await api.get<AddressView[]>('patient/addresses')).map(toAddress)

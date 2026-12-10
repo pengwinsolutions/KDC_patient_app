@@ -41,12 +41,19 @@ describe('medicine delivery windows offered at checkout', () => {
 describe('tracking a medicine order’s delivery window', () => {
   /* eslint-disable-next-line @typescript-eslint/no-require-imports */
   const { deliveryWindow } = require('../../src/services/live/pharmacy') as typeof import('../../src/services/live/pharmacy')
-  const now = new Date(2026, 10, 23, 16, 50)
+  // 23 Nov, 4:50 PM IST.
+  const now = new Date(Date.UTC(2026, 10, 23, 11, 20))
   it('says Today or Tomorrow while true, the date otherwise, and keeps old orders as stored', () => {
     expect(deliveryWindow('23 Nov, 5–8 PM', now)).toBe('Today · 5–8 PM')
     expect(deliveryWindow('24 Nov, 9 AM–12 PM', now)).toBe('Tomorrow · 9 AM–12 PM')
     expect(deliveryWindow('20 Nov, 5–8 PM', now)).toBe('20 Nov · 5–8 PM')
     expect(deliveryWindow('Today, 5–8 PM', now)).toBe('Today · 5–8 PM')
+  })
+  it('takes today in IST, whatever the phone’s time zone', () => {
+    // 24 Nov, 12:30 AM IST is still 23 Nov in UTC (and further west).
+    const pastMidnightIst = new Date(Date.UTC(2026, 10, 23, 19, 0))
+    expect(deliveryWindow('24 Nov, 9 AM–12 PM', pastMidnightIst)).toBe('Today · 9 AM–12 PM')
+    expect(deliveryWindow('25 Nov, 9 AM–12 PM', pastMidnightIst)).toBe('Tomorrow · 9 AM–12 PM')
   })
 })
 

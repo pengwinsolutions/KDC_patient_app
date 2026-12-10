@@ -357,8 +357,22 @@ export function MedicineSearchScreen() {
             </Div>
           ) : found.length ? (
             found.map((m) => <MedicineCard key={m.id} medicine={m} {...actions(m)} />)
-          ) : (
+          ) : text.trim() ? (
             <NoResultsBody body="We couldn’t find that medicine. Check the spelling or try the generic name." />
+          ) : (
+            // Nothing searched and still nothing listed: the catalogue (or this category/filter) is empty, not a typo.
+            <Div className="pt-6">
+              <StateBlock
+                icon={<Pill className="h-[30px] w-[30px]" strokeWidth={1.9} />}
+                title={filter === 'All' && !category ? 'Medicines are on their way' : 'Nothing here yet'}
+                body={filter === 'All' && !category ? 'Our partner pharmacies are adding their medicines. Upload your prescription and a pharmacy will get them for you.' : 'Try another filter or category, or upload your prescription.'}
+              />
+              <Div className="mt-5">
+                <Button variant="secondary" onClick={() => nav.navigate('rx-upload')}>
+                  Upload a prescription
+                </Button>
+              </Div>
+            </Div>
           )}
         </Div>
       </Div>
@@ -863,12 +877,13 @@ export function CartScreen() {
           {lines.map((l) => {
             const m = getMedicine(l.medicineId)
             return (
+              // The line's own id: a delisted medicine isn't in the catalogue (m.id is ''), yet must stay removable.
               <MedicineCard
-                key={m.id}
+                key={l.medicineId}
                 medicine={m}
                 qty={l.qty}
-                onClick={() => nav.navigate('medicine-detail', { params: { id: m.id } })}
-                onQty={(qty) => cart.setQty(m.id, qty)}
+                onClick={() => m.id && nav.navigate('medicine-detail', { params: { id: m.id } })}
+                onQty={(qty) => cart.setQty(l.medicineId, qty)}
               />
             )
           })}
@@ -1673,8 +1688,8 @@ export function OrderTrackingScreen() {
               </Div>
             ) : null}
           </Div>
-          {/* Live: the server issues the invoice once the order is delivered (flows/files.ts opens it). */}
-          {(!LIVE || order.status === 'delivered' || returned) && <Btn
+          {/* Live: the server issues the invoice once the order is delivered (flows/files.ts opens it); a returned order never gets one. */}
+          {(!LIVE || order.status === 'delivered') && <Btn
             onPress={() => (LIVE ? void openInvoiceFor(order.id) : setSaved(true))}
             className="tap flex-row w-full items-center justify-center gap-2 border-t border-ink-100 py-3 text-body-sm font-semibold text-brand-600"
           >

@@ -45,7 +45,8 @@ const STATUS: Record<AppointmentView['status'], Appointment['status']> = {
   pending_payment: 'confirmed',
   requested: 'confirmed',
   confirmed: 'confirmed',
-  waiting: 'in-progress',
+  // The patient entered the waiting room early; the doctor hasn't started (see `waitingRoom`).
+  waiting: 'confirmed',
   in_progress: 'in-progress',
   completed: 'completed',
   cancelled: 'cancelled',
@@ -92,6 +93,7 @@ export function toAppointment(v: AppointmentView): Appointment {
     prescriptionPending: v.awaitingNotes ? true : undefined,
     // The doctor has started and the call is still running: the patient can rejoin it.
     callLive: v.status === 'in_progress' && !v.awaitingNotes ? true : undefined,
+    waitingRoom: v.status === 'waiting' ? true : undefined,
     fee: num(v.bill.fee),
     platformFee: num(v.bill.platformFee),
     discount: num(v.bill.memberDiscount),
@@ -135,7 +137,7 @@ export async function listAppointments(): Promise<Appointment[]> {
 }
 
 /**
- * The patient's own unpaid hold on this slot, if any. The server takes no Idempotency-Key for
+ * The patient's own unpaid hold (or free, already confirmed booking) on this slot, if any. The server takes no Idempotency-Key for
  * appointments, so after a hold call whose answer was lost (or a "slot taken" reply caused by the
  * patient's own earlier hold) checkout reuses that hold instead of failing.
  */
@@ -143,7 +145,9 @@ export async function findOwnHold(doctorCode: string, date: CalendarDate, time: 
   const iso = toIso(date)
   const hhmm = to24h(time)
   const rows = await scope('upcoming')
-  return rows.find((v) => liveHold(v) && v.doctor?.code === doctorCode && v.date === iso && v.time.slice(0, 5) === hhmm.slice(0, 5)) ?? null
+  // A free booking (follow-up, KDC+ Plus) is confirmed at once, so a lost answer leaves a confirmed, waived one.
+  const own = (v: AppointmentView) => liveHold(v) || (v.status === 'confirmed' && v.paymentStatus === 'waived' && !v.paymentRequired)
+  return rows.find((v) => own(v) && v.doctor?.code === doctorCode && v.date === iso && v.time.slice(0, 5) === hhmm.slice(0, 5)) ?? null
 }
 
 export async function getAppointment(code: string): Promise<Appointment> {

@@ -5,7 +5,7 @@
 import { create } from 'zustand'
 import type { PrescriptionDoc, PrescriptionSummary } from '../../types'
 import { mergeCatalog, NO_DOCTOR, useCatalog } from '../../store/catalog'
-import { api, qs } from './http'
+import { allRows, api } from './http'
 import { atToDay, atToTime, isoToDay, titleCase } from './map'
 
 export interface PrescriptionView {
@@ -95,8 +95,7 @@ export function toSummary(p: PrescriptionView): PrescriptionSummary {
 }
 
 export async function loadPrescriptions(): Promise<void> {
-  const page = await api.get<{ rows: PrescriptionView[] }>(`patient/prescriptions${qs({ scope: 'all', limit: 100 })}`)
-  const rows = page.rows ?? (page as unknown as PrescriptionView[])
+  const rows = await allRows((p) => api.get<{ rows: PrescriptionView[]; total?: number }>(p), 'patient/prescriptions', { scope: 'all' }, { limit: 100 })
   const docs: Record<string, PrescriptionDoc> = {}
   const doctors: Record<string, PrescriptionView['doctor']> = {}
   for (const p of rows) {

@@ -32,6 +32,17 @@ export function logout() {
     const { stopPush } = require('../notifications/push') as typeof import('../notifications/push')
     const { endSession } = require('../services/live/http') as typeof import('../services/live/http')
     void stopPush(token).finally(() => endSession(token))
+  }
+  wipeLocalData()
+}
+
+/**
+ * Forgets everything about the signed-in patient on this phone, without calling the server: on
+ * sign-out, and when the server ends the session (signed out elsewhere, expired), so the next
+ * person to sign in never sees the previous patient's cached data.
+ */
+export function wipeLocalData() {
+  if (LIVE) {
     ;(require('../services/live/sync') as typeof import('../services/live/sync')).clearAll()
     ;(require('./catalog') as typeof import('./catalog')).clearPatientCatalog()
   }

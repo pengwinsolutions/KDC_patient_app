@@ -19,10 +19,9 @@ import { devLaunch, MAIN, resetAction, routes, type TabId } from './navigation';
 import { initialRouteFor, useSession } from '../store/session';
 import { LIVE } from '../services/config';
 import { setSessionEndedHandler } from '../services/live/http';
-import { clearAll } from '../services/live/sync';
 // Live sync domains register themselves when loaded.
 import '../services/live/sync-account';
-import { clearPatientCatalog } from '../store/catalog';
+import { wipeLocalData } from '../store/reset';
 import { purgeLegacyData } from '../store/storage';
 import { showToast } from '../store/toast';
 import { useCurrentScreen } from '../components/ui/Offline';
@@ -177,9 +176,8 @@ function useSessionEnded() {
   useEffect(() => {
     if (!LIVE) return;
     setSessionEndedHandler(() => {
-      clearAll();
-      clearPatientCatalog();
-      useSession.getState().clear();
+      // Everything sign-out forgets (cart, uploads, cached tickets and documents too), not just the synced lists.
+      wipeLocalData();
       showToast('Your session has ended. Please sign in again.', 'critical');
       if (navigationRef.isReady()) navigationRef.dispatch(resetAction('login'));
     });

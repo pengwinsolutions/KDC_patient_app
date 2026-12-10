@@ -1089,7 +1089,12 @@ export function DiagnosticTrackingScreen() {
   const cancelled = b.status === 'cancelled'
   // Live: every step reached is done and the next one is in progress (e.g. after collection,
   // "Sample collected" is ticked and "Processing at lab" is current). Demo keeps the blueprint.
-  const stateFor = (i: number) => (LIVE ? (i <= stage ? 'done' : i === stage + 1 && !cancelled ? 'active' : 'pending') : stageState(i, stage, finished))
+  // An online booking still waiting for payment isn't confirmed yet: its first step is the one in progress (as on the pharmacy tracker).
+  const awaitingPayment = LIVE && !cancelled && stage === 0 && (Boolean(b.paymentRequired) || (b.paymentType === 'online' && (b.paymentStatus ?? 'unpaid') === 'unpaid'))
+  const stateFor = (i: number) =>
+    LIVE
+      ? awaitingPayment ? (i === 0 ? 'active' : 'pending') : i <= stage ? 'done' : i === stage + 1 && !cancelled ? 'active' : 'pending'
+      : stageState(i, stage, finished)
   const collected = LIVE && stage >= 2
   const onTheWay = LIVE && stage === 1 && /on the way|collecting/i.test(b.statusLabel ?? '')
   const HeroIcon = cancelled ? XCircle : finished ? FileCheck : collected ? FlaskConical : onTheWay ? Truck : b.method === 'Lab Visit' ? Building2 : Home

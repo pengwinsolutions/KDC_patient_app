@@ -208,6 +208,7 @@ function statusHeadline(a: Appointment): string {
   if (isOverdue(a)) return 'This visit wasn’t completed'
   if (a.lateMinutes) return `The doctor is running ${a.lateMinutes} minutes late`
   const mins = minutesUntil(a)
+  if (a.waitingRoom && (mins === null || mins <= 0)) return 'Waiting for the doctor to start'
   return mins !== null && mins > 0 && mins <= 120 ? `Starting in ${mins} minute${mins === 1 ? '' : 's'}` : 'Scheduled'
 }
 
