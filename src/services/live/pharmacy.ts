@@ -122,6 +122,9 @@ export interface ApiPharmacyOrder {
   paymentRequired: boolean
   holdExpiresAt?: string | null
   deliverySlot: string
+  /** pickup: collected at the store (store below); delivery: sent to the address. */
+  fulfilment?: 'delivery' | 'pickup'
+  store?: { name: string; address: string; phone: string | null; lat: number | string | null; lng: number | string | null } | null
   address: ApiAddressSnapshot | null
   rxRequired: boolean
   rxVerified: boolean
@@ -181,6 +184,7 @@ export function toPharmacyOrder(o: ApiPharmacyOrder): PharmacyOrder {
   }
   if (!stageTimes[0]) stageTimes[0] = when(o.placedAt)
   const pharmacy = typeof o.pharmacy === 'string' ? o.pharmacy : o.pharmacy?.name
+  const pickup = o.fulfilment === 'pickup'
   const locality = typeof o.pharmacy === 'object' ? o.pharmacy?.locality ?? undefined : undefined
   return {
     id: o.code,
@@ -191,10 +195,14 @@ export function toPharmacyOrder(o: ApiPharmacyOrder): PharmacyOrder {
     etaWhen: cancelled
       ? o.stage
       : delivered && o.deliveredAt
-        ? `Delivered ${when(o.deliveredAt)}`
+        ? `${pickup ? 'Collected' : 'Delivered'} ${when(o.deliveredAt)}`
         : o.status === 'delivery_failed'
           ? 'Delivery missed · we’ll try again'
-          : `Arriving ${slot}`,
+          : pickup
+            ? o.status === 'out_for_delivery'
+              ? 'Ready to collect at the store'
+              : `Collect ${slot}`
+            : `Arriving ${slot}`,
     lines: o.lines.map((l) => ({ medicineId: l.medicineCode, qty: l.qty, name: l.name, price: num(l.unitPrice) })),
     amount: num(o.bill.total),
     address: addressLine(o.address),
@@ -218,6 +226,7 @@ export function toPharmacyOrder(o: ApiPharmacyOrder): PharmacyOrder {
       : {}),
     bill: { subtotal: num(o.bill.subtotal), memberSaving: num(o.bill.memberSaving), deliveryFee: num(o.bill.deliveryFee), total: num(o.bill.total) },
     partnerAssigned: Boolean(pharmacy),
+    ...(pickup ? { pickup: true, store: o.store ? { ...o.store, lat: o.store.lat === null ? null : Number(o.store.lat), lng: o.store.lng === null ? null : Number(o.store.lng) } : null } : {}),
     ...(locality ? { partnerLocality: locality } : {}),
   }
 }

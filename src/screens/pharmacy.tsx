@@ -58,7 +58,7 @@ import { rupee } from '../domain/money'
 import { SCENE } from '../mock-data/media'
 import { MemberDiscountLine, PlusTag, PlusUpsell } from '../components/ui/Membership'
 import { useNav } from '../navigation/navigation'
-import type { CartLine, Medicine } from '../types'
+import type { CartLine, Medicine, PharmacyOrder as PharmacyOrderT } from '../types'
 import { getDoctor, getMedicine, getMedicineDetail, reorderLines, useCatalog } from '../store/catalog'
 import { useCart } from '../store/cart'
 import { formatAddress, useAddresses } from '../store/addresses'
@@ -80,7 +80,7 @@ import { LIVE } from '../services/config'
 import { cancelPharmacyOrder, deliveryWindow, loadMedicine, loadPharmacyOrder, quotePharmacyCart, type CartQuote } from '../services/live/pharmacy'
 import { checkServiceable, pincodeOf, useServiceability } from '../services/live/serviceability'
 import { atToDay, atToTime } from '../services/live/map'
-import { careRules } from '../services/live/doctors'
+import { careRules, pharmacyMode } from '../services/live/doctors'
 import { pharmacyDelivery } from '../domain/pricing'
 import '../services/live/sync-commerce'
 import { syncOne } from '../services/live/sync'
@@ -1016,7 +1016,9 @@ export function CheckoutScreen() {
   const nav = useNav()
   const { lines, subtotal, bill } = useCartBill()
   const quote = useCartQuote(lines)
-  const delivery = LIVE ? pharmacyDelivery(bill.total, careRules.pharmacyDeliveryFee, careRules.pharmacyFreeDeliveryAbove) : { fee: 0, toFree: 0 }
+  // Store pickup (no delivery partner yet): no delivery fee; the nearest pharmacy with everything in stock gets it.
+  const pickup = LIVE && pharmacyMode.pickup
+  const delivery = LIVE && !pickup ? pharmacyDelivery(bill.total, careRules.pharmacyDeliveryFee, careRules.pharmacyFreeDeliveryAbove) : { fee: 0, toFree: 0 }
   // The server's total once it has priced the cart; the local estimate until then (or offline).
   const payable = quote ? quote.bill.total : bill.total + delivery.fee
   const coverage = useRxCoverage()
@@ -1123,8 +1125,16 @@ export function CheckoutScreen() {
 
       <Div className="flex-1 gap-5 px-5 pb-[140px] pt-4">
         <StepBar step={2} total={2} />
+        {pickup ? (
+          <Banner
+            tone="brand"
+            icon={<Building2 className="h-[16px] w-[16px]" strokeWidth={2.3} />}
+            title="Store pickup"
+            body="Collect your medicines from the KDC+ partner pharmacy nearest your address. Once it's packed we'll send you the store's address and a pickup code. No delivery fee."
+          />
+        ) : null}
         <Div>
-          <SectionHeader title="Delivery address" action="Add new" onAction={() => setAddingAddress(true)} className="!px-0 pb-2.5" />
+          <SectionHeader title={pickup ? 'Your address (to find the nearest store)' : 'Delivery address'} action="Add new" onAction={() => setAddingAddress(true)} className="!px-0 pb-2.5" />
           <Div className="gap-2.5">
             {blocked && (
               <Div className="gap-2">
@@ -1158,7 +1168,7 @@ export function CheckoutScreen() {
         </Div>
 
         <Div>
-          <SectionHeader title="Delivery slot" className="!px-0 pb-2.5" />
+          <SectionHeader title={pickup ? 'Collect between' : 'Delivery slot'} className="!px-0 pb-2.5" />
           <Div className=" grid-cols-3 gap-2.5">
             {slots.map((s) => {
               const on = s === slot
@@ -1198,8 +1208,8 @@ export function CheckoutScreen() {
                 <BadgeIndianRupee className="h-[17px] w-[17px] text-ink-600" strokeWidth={2.1} />
               </Span>
               <Span className="min-w-0 flex-1 text-left">
-                <Span className="block text-body-lg font-semibold text-ink-900">Cash on delivery</Span>
-                <Span className="block text-caption text-ink-400">Pay the delivery partner directly</Span>
+                <Span className="block text-body-lg font-semibold text-ink-900">{pickup ? 'Pay at the store' : 'Cash on delivery'}</Span>
+                <Span className="block text-caption text-ink-400">{pickup ? 'Pay the pharmacy when you collect' : 'Pay the delivery partner directly'}</Span>
               </Span>
               <Span
                 className={`flex-col h-[21px] w-[21px] shrink-0 items-center justify-center rounded-full ${
@@ -1575,7 +1585,8 @@ export function OrderTrackingScreen() {
         <OrderChangeCard code={order.id} status={order.status} cod={cod} />
 
         {/* The code the rider asks for at the door: big, near the top, while it's on the way. */}
-        {out && order.deliveryOtp ? <DeliveryCodeCard code={order.deliveryOtp} /> : null}
+        {order.pickup && order.store && !order.cancelled ? <PickupStoreCard store={order.store} ready={out} /> : null}
+        {out && order.deliveryOtp ? <DeliveryCodeCard code={order.deliveryOtp} pickup={order.pickup} /> : null}
         {out && order.deliveryCodeLocked ? (
           <Banner
             tone="caution"
@@ -1842,22 +1853,53 @@ const deliveryWindowLabel = (eta: string) => (LIVE ? deliveryWindow(eta) : eta)
 /** A server timestamp as the tracking steps show it ("25 Nov 2026, 5:30 PM", IST). */
 const when = (at: string) => `${atToDay(at)}, ${atToTime(at)}`
 
-/** Out for delivery: the 4-digit code the patient gives the rider at the door. */
-function DeliveryCodeCard({ code }: { code: string }) {
+/** Where a store-pickup order is collected: the pharmacy, its address and phone, and directions. */
+function PickupStoreCard({ store, ready }: { store: NonNullable<PharmacyOrderT['store']>; ready: boolean }) {
+  const directions = () =>
+    void Linking.openURL(
+      store.lat !== null && store.lng !== null
+        ? `https://www.google.com/maps/dir/?api=1&destination=${store.lat},${store.lng}`
+        : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${store.name}, ${store.address}`)}`,
+    )
+  return (
+    <Card elevation="tile" className={ready ? 'ring-[1.5px] ring-inset ring-success-200' : ''}>
+      <Div className="flex-row items-center gap-2">
+        <Building2 className="h-[16px] w-[16px] text-brand-600" strokeWidth={2.3} />
+        <P className="text-title-sm text-ink-900">{ready ? 'Ready to collect' : 'Collect from'}</P>
+      </Div>
+      <P className="mt-2 text-body-lg font-semibold text-ink-900">{store.name}</P>
+      <P className="mt-0.5 text-body-sm leading-[19px] text-ink-600">{store.address}</P>
+      <Div className="mt-3 flex-row gap-2.5">
+        <Button size="sm" variant="secondary" onClick={directions}>
+          Directions
+        </Button>
+        {store.phone ? (
+          <Button size="sm" variant="secondary" onClick={() => void Linking.openURL(`tel:${store.phone}`)}>
+            {`Call ${store.phone}`}
+          </Button>
+        ) : null}
+      </Div>
+    </Card>
+  )
+}
+
+/** Out for delivery (or ready for pickup): the 4-digit code the patient gives the rider at the door, or the pharmacy at the counter. */
+function DeliveryCodeCard({ code, pickup }: { code: string; pickup?: boolean }) {
+  const label = pickup ? 'Pickup code' : 'Delivery code'
   return (
     <Card elevation="tile" className="ring-[1.5px] ring-inset ring-brand-200">
       <Div className="flex-row items-center gap-2">
         <KeyRound className="h-[16px] w-[16px] text-brand-600" strokeWidth={2.3} />
-        <P className="text-title-sm text-ink-900">Delivery code</P>
+        <P className="text-title-sm text-ink-900">{label}</P>
       </Div>
-      <Div className="mt-3.5 flex-row justify-center gap-2.5" accessible accessibilityLabel={`Delivery code ${code.split('').join(' ')}`} testID="delivery-code">
+      <Div className="mt-3.5 flex-row justify-center gap-2.5" accessible accessibilityLabel={`${label} ${code.split('').join(' ')}`} testID="delivery-code">
         {code.split('').map((d, i) => (
           <Span key={i} className="flex-col h-[58px] w-[50px] items-center justify-center rounded-[14px] bg-brand-50 text-[28px] font-extrabold tabular-nums text-brand-800 ring-1 ring-inset ring-brand-200">
             {d}
           </Span>
         ))}
       </Div>
-      <P className="mt-3.5 text-center text-body-sm leading-[19px] text-ink-600">Share this code with the delivery partner only when you receive your order.</P>
+      <P className="mt-3.5 text-center text-body-sm leading-[19px] text-ink-600">{pickup ? 'Give this code at the pharmacy counter when you collect your medicines.' : 'Share this code with the delivery partner only when you receive your order.'}</P>
       <P className="mt-1.5 text-center text-caption text-ink-400">KDC+ never asks for it by phone or message.</P>
     </Card>
   )

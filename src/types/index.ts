@@ -342,6 +342,10 @@ export interface PharmacyOrder {
   status?: string
   /** Live: the 4-digit code to give the rider, only while out for delivery (and not locked). */
   deliveryOtp?: string | null
+  /** Live: collected at the store, not delivered (deliveryOtp is then the pickup code). */
+  pickup?: boolean
+  /** Live, pickup: the store to collect from, once a pharmacy has the order. */
+  store?: { name: string; address: string; phone: string | null; lat: number | null; lng: number | null } | null
   /** Live: out for delivery, but the code was locked after too many wrong tries. */
   deliveryCodeLocked?: boolean
   /** Live (tracking): each time the order went out, oldest first. */

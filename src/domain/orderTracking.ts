@@ -114,10 +114,10 @@ export function pharmacyRow(order: PharmacyOrder, medicineName: (id: string) => 
     kind: 'pharmacy',
     title: `${count} ${count === 1 ? 'medicine' : 'medicines'}`,
     sub: names,
-    when: !delivered && order.status === 'out_for_delivery' && order.deliveryOtp ? `On the way · delivery code ${order.deliveryOtp}` : order.etaWhen,
+    when: !delivered && order.status === 'out_for_delivery' && order.deliveryOtp ? (order.pickup ? `Ready for pickup · code ${order.deliveryOtp}` : `On the way · delivery code ${order.deliveryOtp}`) : order.etaWhen,
     amount: order.amount,
     // Live: the server's stage ("Finding a pharmacy", "Pharmacist checking prescription"…), as it is.
-    status: delivered ? 'Delivered' : order.statusLabel ?? (awaitsRxCheck(order) && order.status === 'placed' ? 'Checking prescription' : PHARMACY_STAGES[currentStage(order, now)]),
+    status: delivered ? (order.pickup ? 'Collected' : 'Delivered') : order.statusLabel ?? (awaitsRxCheck(order) && order.status === 'placed' ? 'Checking prescription' : PHARMACY_STAGES[currentStage(order, now)]),
     tone: delivered ? 'success' : isDeliveryFailed(order) || order.status === 'pending_payment' ? 'caution' : 'brand',
     live: !delivered,
     screen: 'order-tracking',

@@ -55,6 +55,19 @@ describe('order tracking: Wave 2 delivery', () => {
     expect(showToast).toHaveBeenCalledWith('Calling Ravi Kumar', 'info', '9000022001')
   })
 
+  it('store pickup: the store, directions and the pickup code, and no rider', async () => {
+    const store = { name: 'MedPlus Health — Kondapur', address: 'Plot 12, Kondapur, Hyderabad 500084', phone: '9000011245', lat: 17.46, lng: 78.357 }
+    const r = await show({ ...base, status: 'out_for_delivery', fixedStage: 3, statusLabel: 'Ready for pickup', deliveryOtp: '4821', pickup: true, store, rider: { name: '', mobile: '' } })
+    const text = textOf(r.root)
+    expect(text).toContain('Ready to collect')
+    expect(text).toContain('MedPlus Health — Kondapur')
+    expect(text).toContain('Plot 12, Kondapur, Hyderabad 500084')
+    expect(text).toContain('Directions')
+    expect(text).toContain('Pickup code 4 8 2 1')
+    expect(text).toContain('Give this code at the pharmacy counter when you collect your medicines.')
+    expect(text).not.toContain('Call rider')
+  })
+
   it('a KDC+ fleet agent has no number: their agent code, and no Call button', async () => {
     const r = await show({ ...base, status: 'out_for_delivery', fixedStage: 3, deliveryOtp: '4821', rider: { name: 'Imran Shaikh', mobile: null, agentCode: 'AG-0042' } })
     const text = textOf(r.root)

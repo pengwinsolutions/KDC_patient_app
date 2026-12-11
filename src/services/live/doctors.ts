@@ -41,16 +41,20 @@ export interface CareRules {
 /** The server's booking rules (GET /config/public?app=patient); the defaults until loaded. */
 export const careRules: CareRules = { platformFee: 49, freeCancelMinutes: 60, lateCancelFeePercent: 50, bookingHorizonDays: 60, waitingRoomOpensMinutes: 10, doctorLateRefundMinutes: 15, pharmacyDeliveryFee: 39, pharmacyFreeDeliveryAbove: 300, pharmacyPackLeadMinutes: 60, labVisitDiscount: 50, homeCollectionFee: 0 }
 
+/** Medicine orders are collected at the store (no delivery partner yet): GET /config/public?app=patient rules.pharmacyFulfilment. */
+export const pharmacyMode = { pickup: false }
+
 /** KDC+ Plus perks the server switches on (GET /config/public?app=patient); off until loaded. */
 export const memberPerks = { freeConsultations: false }
 
 /** Adopts the numeric rules (and the member perks) from a /config/public body. */
-export function applyCareRules(rules?: Partial<Record<keyof CareRules | 'memberFreeConsultations', unknown>> | null) {
+export function applyCareRules(rules?: Partial<Record<keyof CareRules | 'memberFreeConsultations' | 'pharmacyFulfilment', unknown>> | null) {
   for (const k of Object.keys(careRules) as (keyof CareRules)[]) {
     const v = rules?.[k]
     if (typeof v === 'number') careRules[k] = v
   }
   if (typeof rules?.memberFreeConsultations === 'boolean') memberPerks.freeConsultations = rules.memberFreeConsultations
+  if (typeof rules?.pharmacyFulfilment === 'string') pharmacyMode.pickup = rules.pharmacyFulfilment === 'pickup'
 }
 
 /** The booking rules, with the rest of the public config (features, maintenance…). */
