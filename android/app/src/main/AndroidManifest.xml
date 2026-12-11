@@ -1,6 +1,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Address form: "Use my current location" pins a delivery address so orders go to the nearest pharmacy. -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <!-- Push notifications (Android 13+ asks the person) -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 

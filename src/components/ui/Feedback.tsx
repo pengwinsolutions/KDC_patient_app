@@ -1,6 +1,7 @@
 import { Btn, Div, P, Span } from '../primitives/index'
 import React from 'react'
 import { KeyboardAvoidingView, Modal as NativeModal } from 'react-native'
+import { ToastHost } from './ToastHost'
 import { FrameBox } from './DeviceFrame'
 import { Check, X, Info, AlertTriangle } from '../primitives/icons'
 import { DEVICE } from './Screen'
@@ -203,6 +204,8 @@ export function SheetModal({
           {children}
         </BottomSheet>
       </FrameBox>
+      {/* A native modal is a window above the app: toasts raised while it is open show here, not behind it. */}
+      <ToastHost />
     </NativeModal>
   )
 }

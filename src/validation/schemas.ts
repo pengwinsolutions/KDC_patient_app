@@ -94,7 +94,8 @@ export type FamilyForm = z.infer<typeof familySchema>
 export const addressSchema = z.object({
   label: z.enum(['Home', 'Office', 'Other']),
   line: z.string().trim().min(5, 'Enter the flat, building and street'),
-  area: z.string().trim().min(3, 'Enter the area and city'),
+  area: z.string().trim().min(3, 'Enter the area or locality'),
+  city: z.string().trim().min(2, 'Enter the city'),
   pincode: z.string().regex(/^[1-9]\d{5}$/, 'Enter a 6-digit PIN code'),
   phone: requiredMobile,
 })

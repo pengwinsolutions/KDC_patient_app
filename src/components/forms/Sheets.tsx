@@ -1,4 +1,5 @@
-import React, { useEffect } from 'react'
+import React, { useEffect, useState } from 'react'
+import { MapPin } from 'lucide-react-native'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import type { Address, FamilyMember } from '../../types'
@@ -12,6 +13,9 @@ import { useAddresses } from '../../store/addresses'
 import { usePayments } from '../../store/payments'
 import { patientLabel } from '../../store/family'
 import { showToast } from '../../store/toast'
+import { currentPin, LocationError, openLocationFix, type Pin } from '../../location/current'
+import { useAppConfig } from '../../store/appConfig'
+import { addressAt, addressOfPincode } from '../../services/live/geo'
 
 /* ---------------------------------------------------------------- Address */
 
@@ -19,11 +23,15 @@ const ADDRESS_LABELS: AddressForm['label'][] = ['Home', 'Office', 'Other']
 const PIN_SEPARATOR = ' – '
 
 function addressDefaults(address?: Address): AddressForm {
-  const [area, pincode] = (address?.area ?? '').split(PIN_SEPARATOR)
+  const [shown, pincode] = (address?.area ?? '').split(PIN_SEPARATOR)
+  const city = address?.city?.trim() ?? ''
+  // The app shows "area, city": the form has them apart.
+  const area = city && shown?.toLowerCase().endsWith(`, ${city.toLowerCase()}`) ? shown.slice(0, -(city.length + 2)) : (shown ?? '')
   return {
     label: address?.label ?? 'Home',
     line: address?.line ?? '',
-    area: area ?? '',
+    area,
+    city,
     pincode: pincode ?? '',
     phone: address ? normalizeMobile(address.phone) : '',
   }
@@ -32,16 +40,72 @@ function addressDefaults(address?: Address): AddressForm {
 /** Adds an address, or edits and deletes one when `address` is given. */
 export function AddressFormSheet({ visible, address, onClose }: { visible: boolean; address?: Address; onClose: () => void }) {
   const { add, update, remove } = useAddresses.getState()
-  const { control, handleSubmit, reset, watch, setValue, formState } = useForm<AddressForm>({
+  const { control, handleSubmit, reset, watch, setValue, getValues, formState } = useForm<AddressForm>({
     resolver: zodResolver(addressSchema),
     defaultValues: addressDefaults(address),
   })
+  const [pin, setPin] = useState<Pin | null>(null)
+  const [locating, setLocating] = useState(false)
+  // Shown in the location row: a toast would sit behind this sheet.
+  const [locError, setLocError] = useState<LocationError | null>(null)
+  /** Auto-fill (server has Google Maps): what the pin was filled from, or why it couldn't be. */
+  const autofill = useAppConfig((st) => st.addressAutofill)
+  const [filled, setFilled] = useState('')
+  const fill = (field: keyof AddressForm, value: string, onlyIfEmpty = false) => {
+    if (value && (!onlyIfEmpty || !getValues(field)?.trim())) setValue(field, value, { shouldValidate: true })
+  }
+  // Typing a PIN code fills the city (and the area when the PIN has just one) when they are still empty.
+  const typedPin = watch('pincode')
   useEffect(() => {
-    if (visible) reset(addressDefaults(address))
+    if (!visible || !autofill || !/^[1-9]\d{5}$/.test(typedPin ?? '') || getValues('city')?.trim()) return
+    let live = true
+    addressOfPincode(typedPin)
+      .then((a) => {
+        if (!live) return
+        fill('city', a.city, true)
+        if (a.areas?.length === 1) fill('area', a.areas[0], true)
+      })
+      .catch(() => undefined) // the patient types the city in
+    return () => {
+      live = false
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [typedPin, visible, autofill])
+  useEffect(() => {
+    if (!visible) return
+    reset(addressDefaults(address))
+    setLocError(null)
+    setFilled('')
+    setPin(address?.lat != null && address?.lng != null ? { lat: address.lat, lng: address.lng } : null)
   }, [visible, address, reset])
+  const locate = async () => {
+    setLocating(true)
+    setLocError(null)
+    try {
+      const here = await currentPin()
+      setPin(here)
+      setFilled('')
+      if (autofill) {
+        try {
+          const a = await addressAt(here.lat, here.lng)
+          fill('line', a.line, true)
+          fill('area', a.area)
+          fill('city', a.city)
+          fill('pincode', a.pincode)
+          setFilled(`Filled from your location: ${a.formatted}. Check the flat number.`)
+        } catch (e) {
+          setFilled(`Location pinned. ${(e as Error).message}`)
+        }
+      }
+    } catch (e) {
+      setLocError(e instanceof LocationError ? e : new LocationError('Couldn’t find your location. Try again.'))
+    } finally {
+      setLocating(false)
+    }
+  }
 
-  const save = handleSubmit(async ({ label, line, area, pincode, phone }) => {
-    const changes = { label, line, area: `${area}${PIN_SEPARATOR}${pincode}`, phone: formatMobile(phone) }
+  const save = handleSubmit(async ({ label, line, area, city, pincode, phone }) => {
+    const changes = { label, line, area: `${area}${PIN_SEPARATOR}${pincode}`, city, ...(pin ?? {}), phone: formatMobile(phone) }
     if (address) await update(address.id, changes)
     else await add(changes)
     showToast(address ? 'Address updated' : 'Address added')
@@ -86,11 +150,24 @@ export function AddressFormSheet({ visible, address, onClose }: { visible: boole
           </Div>
         </Field>
         <FormInput control={control} name="line" label="Flat, building and street" required placeholder="Flat 402, Lotus Residency" />
-        <FormInput control={control} name="area" label="Area and city" required placeholder="Banjara Hills, Hyderabad" />
+        <FormInput control={control} name="area" label="Area or locality" required placeholder="Banjara Hills" />
         <Div className=" grid-cols-2 gap-3">
+          <FormInput control={control} name="city" label="City" required placeholder="Hyderabad" />
           <FormInput control={control} name="pincode" label="PIN code" required inputMode="numeric" maxLength={6} placeholder="500034" />
-          <FormInput control={control} name="phone" mobile label="Mobile" required inputMode="numeric" placeholder="98490 42187" />
         </Div>
+        <FormInput control={control} name="phone" mobile label="Mobile" required inputMode="numeric" placeholder="98490 42187" />
+        <Btn onPress={() => void locate()} disabled={locating} className="tap flex-row items-center gap-3 rounded-card bg-brand-50 p-3.5 text-left">
+          <MapPin className="h-[18px] w-[18px] text-brand-600" strokeWidth={2.1} />
+          <Div className="min-w-0 flex-1">
+            <Span className="text-body-sm font-bold text-brand-700">{locating ? 'Finding your location…' : pin ? 'Location pinned' : 'Use my current location'}</Span>
+            <Span className={`text-[11.5px] ${locError ? 'text-critical-600' : 'text-ink-500'}`}>{locError?.message ?? (filled || (pin ? 'Tap to pin again if you’re not at this address now.' : 'Stand at this address: your medicines come from the pharmacy nearest you.'))}</Span>
+          </Div>
+        </Btn>
+        {locError?.fix && (
+          <Button variant="text" size="sm" onClick={() => openLocationFix(locError.fix!)}>
+            {locError.fix === 'location-settings' ? 'Turn on location' : 'Open settings'}
+          </Button>
+        )}
       </Div>
     </SheetModal>
   )

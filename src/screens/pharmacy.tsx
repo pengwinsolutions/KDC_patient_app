@@ -83,6 +83,7 @@ import { atToDay, atToTime } from '../services/live/map'
 import { careRules } from '../services/live/doctors'
 import { pharmacyDelivery } from '../domain/pricing'
 import '../services/live/sync-commerce'
+import { syncOne } from '../services/live/sync'
 import { useNow } from '../hooks/useNow'
 import { cartSubtotal, MAX_QTY_PER_ITEM, rxCoverage, type MedicineFilter } from '../domain/catalogue'
 import {
@@ -146,7 +147,8 @@ function useSubtotal(lines: CartLine[]) {
 export function PharmacyHomeScreen() {
   const nav = useNav()
   const medicines = useCatalog((s) => s.medicines)
-  const categories = useCatalog((s) => s.pharmacyCategories)
+  // Live: a category with no medicines yet would open an empty list, so it isn't shown.
+  const categories = useCatalog((s) => s.pharmacyCategories).filter((c) => !LIVE || c.items > 0)
   const prescription = useCatalog((s) => s.prescription)
   const cartLines = useCart((s) => s.lines)
   const { memberPrice } = usePricing()
@@ -157,6 +159,10 @@ export function PharmacyHomeScreen() {
   const showReorder = !LIVE || (lines.length > 0 && prescription.active !== false)
   const reorderTotal = memberPrice(useSubtotal(lines), 'pharmacy')
   const [adding, setAdding] = React.useState(false)
+  // The catalogue loads at app start; opening the shop again picks up medicines added since.
+  React.useEffect(() => {
+    if (LIVE) void syncOne('commerce-catalog').catch(() => undefined)
+  }, [])
   const addAll = async () => {
     if (adding) return
     setAdding(true)
@@ -166,7 +172,7 @@ export function PharmacyHomeScreen() {
     nav.navigate('cart')
   }
   return (
-    <Screen background="bg-canvas" padBottom={false}>
+    <Screen background="bg-canvas" padBottom={false} onRefresh={LIVE ? () => syncOne('commerce-catalog') : undefined}>
       <Div className="pb-[112px]">
         <Div className="bg-white px-5 pb-4" style={{ marginTop: -DEVICE.safeTop, paddingTop: DEVICE.safeTop }}>
           <Div className="flex-row items-start justify-between pt-3">

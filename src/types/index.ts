@@ -64,6 +64,9 @@ export interface Address {
   isDefault: boolean
   /** Live: the address's city (labs in it are offered first). */
   city?: string
+  /** The address's map pin ("Use my current location"): medicine orders go to the pharmacy nearest it. */
+  lat?: number
+  lng?: number
 }
 
 /* ----------------------------------------------------------------- Doctors */

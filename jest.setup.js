@@ -36,6 +36,10 @@ jest.mock('@react-native-firebase/app', () => ({ getApps: () => [] }));
 jest.mock('@react-native-firebase/messaging', () => ({}));
 jest.mock('react-native-cashfree-pg-sdk', () => require('./test-support/cashfree'));
 // NetInfo's own Jest stand-in: online, and listeners never fire unless a test calls them.
+jest.mock('@react-native-community/geolocation', () => ({
+  getCurrentPosition: jest.fn((ok) => ok({ coords: { latitude: 17.4326, longitude: 78.4071 } })),
+  requestAuthorization: jest.fn(),
+}));
 jest.mock('@react-native-community/netinfo', () => require('@react-native-community/netinfo/jest/netinfo-mock.js'));
 // react-native-loader-kit: __mocks__/react-native-loader-kit.js draws a plain View.
 

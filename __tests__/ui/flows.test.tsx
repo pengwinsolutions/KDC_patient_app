@@ -557,11 +557,16 @@ describe('records and profile', () => {
     await press(r.root, 'Add address')
     expect(textOf(r.root)).toContain('Enter the flat, building and street')
     await type(r.root, 'Flat 402, Lotus Residency', 'Flat 9, Rose Apartments')
-    await type(r.root, 'Banjara Hills, Hyderabad', 'Kondapur, Hyderabad')
+    await type(r.root, 'Banjara Hills', 'Kondapur')
+    await press(r.root, 'Add address')
+    expect(textOf(r.root)).toContain('Enter the city')
+    await type(r.root, 'Hyderabad', 'Hyderabad')
     await type(r.root, '500034', '500084')
     await type(r.root, '98490 42187', '9849042187')
+    await press(r.root, 'Use my current location')
+    expect(textOf(r.root)).toContain('Location pinned')
     await press(r.root, 'Add address')
-    expect(useAddresses.getState().items.at(-1)).toMatchObject({ line: 'Flat 9, Rose Apartments', area: 'Kondapur, Hyderabad – 500084' })
+    expect(useAddresses.getState().items.at(-1)).toMatchObject({ line: 'Flat 9, Rose Apartments', area: 'Kondapur – 500084', city: 'Hyderabad', lat: 17.4326, lng: 78.4071 })
   })
 
   it('edits an address from its card', async () => {

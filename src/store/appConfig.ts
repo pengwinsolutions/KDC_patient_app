@@ -22,6 +22,8 @@ export interface AppConfig {
   websiteUrl: string | null
   /** Can the patient pay online (Cashfree)? Off when the server's `payments` is null. */
   onlinePayments: boolean
+  /** Address forms fill themselves from the map pin / PIN code (GET /geo/*): the server has Google Maps set up. */
+  addressAutofill: boolean
 }
 
 export const DEFAULT_SUPPORT_PHONE = '1800 000 5532'
@@ -37,6 +39,7 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
   supportEmail: null,
   websiteUrl: null,
   onlinePayments: true,
+  addressAutofill: false,
 }
 
 export const useAppConfig = create<AppConfig>(() => ({ ...DEFAULT_APP_CONFIG }))
@@ -49,6 +52,7 @@ export interface PublicConfigBody {
   features?: Record<string, boolean>
   /** Online payments: the provider and its environment, or null when none is available. */
   payments?: { provider: 'cashfree' | string; environment: 'sandbox' | 'production' | string } | null
+  addressAutofill?: boolean
 }
 
 /** An https:// link the app may open, else null (never another scheme: intent:, file:, a deep link…). */
@@ -74,6 +78,7 @@ export function adoptPublicConfig(body: PublicConfigBody) {
     websiteUrl: httpsUrl(body.app?.websiteUrl),
     // A server that doesn't send `payments` keeps the default; null means no online payments.
     onlinePayments: body.payments === undefined ? d.onlinePayments : body.payments !== null && typeof body.payments === 'object',
+    addressAutofill: body.addressAutofill === true,
   })
 }
 

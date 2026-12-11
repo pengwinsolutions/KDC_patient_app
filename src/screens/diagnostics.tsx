@@ -86,6 +86,7 @@ import { homeCollectionFee, labBookingPrice, labVisitSaving } from '../domain/la
 import { ApiErrorBody, NoResultsBody } from './states'
 import { hasCriticalResult, labFlag, type LabFlagKind } from '../domain/medical'
 import { plural } from '../domain/plural'
+import { ToastHost } from '../components/ui/ToastHost'
 
 /** Demo-mode caption for the step in progress (live builds show the server's statusLabel). */
 /** Short labels for the tracker in the tracking screen's hero. */
@@ -1814,6 +1815,7 @@ function DemoLabReportScreen() {
             </Div>
           </ScrollView>
         </Div>
+        <ToastHost />
       </NativeModal>
     </Screen>
   )

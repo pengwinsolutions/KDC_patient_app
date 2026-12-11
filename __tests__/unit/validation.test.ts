@@ -102,13 +102,14 @@ describe('family member', () => {
 })
 
 describe('address', () => {
-  const valid = { label: 'Home', line: 'Flat 402, Lotus', area: 'Banjara Hills', pincode: '500034', phone: '9849042187' }
+  const valid = { label: 'Home', line: 'Flat 402, Lotus', area: 'Banjara Hills', city: 'Hyderabad', pincode: '500034', phone: '9849042187' }
 
   it('needs a 6-digit PIN and full line', () => {
     expect(addressSchema.safeParse(valid).success).toBe(true)
     expect(addressSchema.safeParse({ ...valid, pincode: '5000' }).success).toBe(false)
     expect(addressSchema.safeParse({ ...valid, pincode: '050034' }).success).toBe(false)
     expect(addressSchema.safeParse({ ...valid, line: 'A' }).success).toBe(false)
+    expect(addressSchema.safeParse({ ...valid, city: '' }).success).toBe(false) // the city routes the order
   })
 })
 

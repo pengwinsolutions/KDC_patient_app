@@ -57,7 +57,7 @@
 	<key>NSMicrophoneUsageDescription</key>
 	<string>KDC+ uses the microphone so you can talk to your doctor during a video or audio consultation.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string></string>
+	<string>KDC+ pins your delivery address so medicines come from the pharmacy nearest you.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>KDC+ uses your photo library so you can attach a prescription, report or profile photo.</string>
 	<key>UIBackgroundModes</key>

@@ -3,6 +3,7 @@ import { Image, Modal as NativeModal, Platform, Pressable, Share, Text, View } f
 import { closeFileViewer, useFileViewer } from '../../flows/files';
 import { Share2, X } from '../primitives/icons';
 import { DEVICE } from './Screen';
+import { ToastHost } from './ToastHost';
 
 /** Live: the in-app viewer for an image the server sent (a scanned report, a document photo). */
 export function FileViewerHost() {
@@ -26,6 +27,7 @@ export function FileViewerHost() {
         </View>
         <Image source={{ uri: file.dataUri }} resizeMode="contain" style={{ flex: 1 }} accessibilityLabel={file.name} />
       </View>
+      <ToastHost />
     </NativeModal>
   );
 }

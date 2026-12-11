@@ -144,6 +144,8 @@ export interface AddressView {
   pincode: string
   phone: string
   isDefault: boolean
+  lat?: number | string | null
+  lng?: number | string | null
 }
 
 /** The app shows "area – PIN" in one line (the address form splits it again). */
@@ -158,6 +160,7 @@ export function toAddress(a: AddressView): Address {
     phone: formatMobile(a.phone),
     isDefault: a.isDefault,
     ...(a.city ? { city: a.city } : {}),
+    ...(a.lat != null && a.lng != null ? { lat: Number(a.lat), lng: Number(a.lng) } : {}),
   }
 }
 
@@ -182,8 +185,10 @@ function splitCity(text: string, known?: string): { area: string; city?: string 
 
 function addressBody(a: Omit<Address, 'id' | 'isDefault'>) {
   const [text, pincode] = a.area.split(PIN_SEPARATOR)
-  const { area, city } = splitCity(text ?? '', a.city)
-  return { label: lower(a.label), line: a.line.trim(), area, ...(city ? { city } : {}), pincode: (pincode ?? '').trim(), phone: normalizeMobile(a.phone) }
+  // The form asks the city on its own now; older callers still send "area, city" in one field.
+  const { area, city } = a.city?.trim() ? { area: (text ?? '').trim(), city: a.city.trim() } : splitCity(text ?? '', a.city)
+  const pin = a.lat != null && a.lng != null ? { lat: a.lat, lng: a.lng } : {}
+  return { label: lower(a.label), line: a.line.trim(), area, ...(city ? { city } : {}), ...pin, pincode: (pincode ?? '').trim(), phone: normalizeMobile(a.phone) }
 }
 
 export const loadAddresses = async () => (await api.get<AddressView[]>('patient/addresses')).map(toAddress)
