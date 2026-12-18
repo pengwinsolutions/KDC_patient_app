@@ -1,7 +1,7 @@
 /**
  * Live file opening (lab report PDFs, invoices, documents): the download carries the session's
  * bearer token and refreshes it once on a 401; images open in the in-app viewer, PDFs go to the
- * iOS share sheet, and Android says plainly that it can't open them yet.
+ * iOS share sheet, and on Android to the browser through a short-lived link.
  */
 jest.doMock('../../src/services/config', () => ({
   API_CONFIG: { useMock: false, baseUrl: 'http://api.test/api/v1', timeoutMs: 2000 },
@@ -13,7 +13,7 @@ jest.doMock('../../src/store/secure', () => ({
   clearRefreshToken: jest.fn(async () => undefined),
 }))
 
-import { Share } from 'react-native'
+import { Linking, Share } from 'react-native'
 
 const http = require('../../src/services/live/http') as typeof import('../../src/services/live/http')
 const files = require('../../src/flows/files') as typeof import('../../src/flows/files')
@@ -73,15 +73,28 @@ it('carries the server’s message when the file isn’t there', async () => {
   await expect(http.download(files.filePaths.labReport('KDC-LR-1', 9))).rejects.toMatchObject({ code: 'not_found', message: 'File not found' })
 })
 
-it('opens images in the viewer, PDFs in the iOS share sheet, and explains Android', async () => {
+it('opens images in the viewer, PDFs in the iOS share sheet', async () => {
   const image = { name: 'scan.jpg', mime: 'image/jpeg', sizeBytes: 3, dataUri: 'data:image/jpeg;base64,AAA' }
   const pdf = { name: 'r.pdf', mime: 'application/pdf', sizeBytes: 3, dataUri: 'data:application/pdf;base64,AAA' }
-  expect(await files.present(image, 'android')).toBe('viewer')
+  expect(await files.present(image, 'files/1/content', 'android')).toBe('viewer')
   expect(files.useFileViewer.getState().file).toEqual(image)
   const share = jest.spyOn(Share, 'share').mockResolvedValue({ action: 'sharedAction' } as never)
-  expect(await files.present(pdf, 'ios')).toBe('shared')
+  expect(await files.present(pdf, 'files/2/content', 'ios')).toBe('shared')
   expect(share).toHaveBeenCalledWith({ url: pdf.dataUri, title: 'r.pdf' })
-  await expect(files.present(pdf, 'android')).rejects.toMatchObject({ code: 'unsupported', message: files.ANDROID_PDF })
+})
+
+it('Android: a PDF opens in the browser from a short-lived link; a server without the link route is explained', async () => {
+  const pdf = { name: 'INV-7.pdf', mime: 'application/pdf', sizeBytes: 3, dataUri: 'data:application/pdf;base64,AAA' }
+  const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined)
+  fetchMock.mockResolvedValueOnce(jsonResponse(201, { code: 201, data: { path: 'public/files/download?token=t1', expiresAt: '' } }))
+  expect(await files.present(pdf, files.filePaths.invoice('INV-7'), 'android')).toBe('browser')
+  expect(fetchMock.mock.calls[0][0]).toBe('http://api.test/api/v1/patient/download-links')
+  expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ path: 'patient/invoices/INV-7/pdf' })
+  expect(open).toHaveBeenCalledWith('http://api.test/api/v1/public/files/download?token=t1')
+
+  fetchMock.mockResolvedValueOnce(jsonResponse(404, { code: 404, message: 'Cannot POST /api/v1/patient/download-links' }))
+  await expect(files.present(pdf, files.filePaths.invoice('INV-7'), 'android')).rejects.toMatchObject({ code: 'unsupported', message: files.ANDROID_PDF })
+  expect(open).toHaveBeenCalledTimes(1)
 })
 
 it('opens one file at a time', async () => {

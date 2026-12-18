@@ -22,6 +22,8 @@ export interface ApiReport {
   status: 'processing' | 'ready'
   lab: string | null
   memberId: number | null
+  /** The full name of the person tested (newer servers). */
+  person?: string | null
   bookingCode?: string | null
   collectedAt: string | null
   reportedAt: string | null
@@ -53,6 +55,7 @@ export function toReport(r: ApiReport): PatientReport {
     status: r.status,
     flagged: r.flagged,
     pages: r.pages,
+    ...(r.person ? { person: r.person } : {}),
     ...(r.bookingCode ? { bookingCode: r.bookingCode } : {}),
     ...(r.collectedAt ? { collected: atToDay(r.collectedAt) } : {}),
   }

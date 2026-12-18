@@ -8,11 +8,13 @@
  *   Keychain. An expired access token is refreshed once (one refresh at a time),
  *   and a session that can't be refreshed ends once. An outage never signs out.
  */
+import { Platform } from 'react-native'
 import { ServiceError } from '../errors'
 import { API_CONFIG } from '../config'
 import { useSession } from '../../store/session'
 import { deviceOffline } from '../../store/connectivity'
 import { clearRefreshToken, loadRefreshToken, saveRefreshToken } from '../../store/secure'
+import { firstLaunch } from '../../store/storage'
 import type { PickedFile } from '../documents'
 
 type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
@@ -96,6 +98,8 @@ export function refreshSession(): Promise<string | null> {
       if (!refreshToken) return null
       const { status, json } = await http<{ accessToken: string; refreshToken: string }>('POST', 'auth/refresh', { refreshToken }, null)
       if (status === 200 && json?.data) {
+        // Signed out while this was on its way: don't bring the session back.
+        if ((await loadRefreshToken()) !== refreshToken) return null
         await saveRefreshToken(json.data.refreshToken)
         useSession.setState({ token: json.data.accessToken })
         return json.data.accessToken
@@ -126,6 +130,8 @@ export const restoreFailureMessage = () => restoreFailure
 
 /** On launch: is there a session to continue? 'offline' when the server can't say. */
 export async function restoreSession(): Promise<'signed-in' | 'signed-out' | 'offline'> {
+  // iOS keeps the Keychain when an app is deleted: a reinstalled app starts signed out.
+  if (firstLaunch() && Platform.OS === 'ios') await clearRefreshToken()
   try {
     if (useSession.getState().token) return 'signed-in'
     const token = await refreshSession()
@@ -137,12 +143,18 @@ export async function restoreSession(): Promise<'signed-in' | 'signed-out' | 'of
   }
 }
 
-/** Ends the session on the server, then forgets both tokens. */
-export async function endSession(tokenAtSignOut?: string | null) {
-  const token = tokenAtSignOut ?? useSession.getState().token
+/**
+ * Sign-out, first step: forgets the Keychain token before any network call, so closing the app
+ * midway can't leave a session to restore. Late answers then don't announce "session ended".
+ */
+export function forgetSession(): Promise<void> {
+  endedOnce = true
+  return clearRefreshToken()
+}
+
+/** Sign-out, last step: ends the session on the server. Touches nothing local: someone else may have signed in by now. */
+export async function endSession(token: string | null) {
   if (token) await http('POST', 'auth/logout', {}, token).catch(() => undefined)
-  useSession.setState({ token: null })
-  await clearRefreshToken()
 }
 
 const CODES: Record<number, import('../errors').ServiceErrorCode> = { 400: 'invalid', 403: 'forbidden', 404: 'not_found', 409: 'conflict', 413: 'too_large', 415: 'unsupported', 422: 'invalid', 429: 'rate_limited' }

@@ -36,10 +36,12 @@ export interface CareRules {
   labVisitDiscount: number
   /** Added to a home collection (0: free). */
   homeCollectionFee: number
+  /** How many days after delivery a medicine can be returned. */
+  pharmacyReturnWindowDays: number
 }
 
 /** The server's booking rules (GET /config/public?app=patient); the defaults until loaded. */
-export const careRules: CareRules = { platformFee: 49, freeCancelMinutes: 60, lateCancelFeePercent: 50, bookingHorizonDays: 60, waitingRoomOpensMinutes: 10, doctorLateRefundMinutes: 15, pharmacyDeliveryFee: 39, pharmacyFreeDeliveryAbove: 300, pharmacyPackLeadMinutes: 60, labVisitDiscount: 50, homeCollectionFee: 0 }
+export const careRules: CareRules = { platformFee: 49, freeCancelMinutes: 60, lateCancelFeePercent: 50, bookingHorizonDays: 60, waitingRoomOpensMinutes: 10, doctorLateRefundMinutes: 15, pharmacyDeliveryFee: 39, pharmacyFreeDeliveryAbove: 300, pharmacyPackLeadMinutes: 60, labVisitDiscount: 50, homeCollectionFee: 0, pharmacyReturnWindowDays: 7 }
 
 /** Medicine orders are collected at the store (no delivery partner yet): GET /config/public?app=patient rules.pharmacyFulfilment. */
 export const pharmacyMode = { pickup: false }
@@ -333,7 +335,7 @@ export interface DoctorReviews {
   reviews: Review[]
   /** Share of ratings at 5…1 stars, in percent. */
   distribution: { n: number; pct: number }[]
-  /** Percent of reviews tagged "Would recommend"; null with no reviews. */
+  /** Percent of reviews rated 4+ or tagged "Would recommend"; null with no reviews. */
   recommendPct: number | null
 }
 
@@ -350,7 +352,8 @@ export async function loadReviews(code: string): Promise<DoctorReviews> {
     text: r.note ?? r.tags.join(', '),
   }))
   const distribution = [5, 4, 3, 2, 1].map((n) => ({ n, pct: rows.length ? Math.round((rows.filter((r) => r.rating === n).length / rows.length) * 100) : 0 }))
-  const recommendPct = rows.length ? Math.round((rows.filter((r) => r.tags.includes('Would recommend')).length / rows.length) * 100) : null
+  // A 4–5 star review recommends the doctor even when the patient didn't tick the tag.
+  const recommendPct = rows.length ? Math.round((rows.filter((r) => r.rating >= 4 || r.tags.includes('Would recommend')).length / rows.length) * 100) : null
   return { reviews, distribution, recommendPct }
 }
 
@@ -390,13 +393,15 @@ export interface LiveSlot {
   time: string
   period: Period
   available: boolean
+  /** How long the doctor's consultations are. */
+  minutes?: number
 }
 
 export async function loadSlots(code: string, mode: ConsultMode, date: CalendarDate): Promise<LiveSlot[]> {
-  const v = await api.pub<{ slots: { time: string; period: Period; available: boolean }[] }>(
+  const v = await api.pub<{ slotMinutes?: number; slots: { time: string; period: Period; available: boolean }[] }>(
     `public/doctors/${encodeURIComponent(code)}/slots${qs({ date: toIso(date), mode })}`,
   )
-  return v.slots.map((s) => ({ time: from24h(s.time), period: s.period, available: s.available }))
+  return v.slots.map((s) => ({ time: from24h(s.time), period: s.period, available: s.available, minutes: v.slotMinutes }))
 }
 
 /** Slots grouped as the slot screen shows them. */

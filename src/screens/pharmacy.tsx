@@ -91,6 +91,8 @@ import {
   canPatientCancel,
   CANCEL_REASONS,
   isRxRejected,
+  isNotCollected,
+  notCollectedReason,
   rxRejectionNote,
   canRequestReturn,
   CHANGE_ACTION_LABEL,
@@ -105,7 +107,7 @@ import {
   PHARMACY_STAGES,
   RETURN_NOTE_MAX,
   RETURN_REASONS,
-  RETURN_STATUS_LABEL,
+  returnStatusLabel,
   RETURN_STATUS_TONE,
   returnableQty,
   returnDraftErrors,
@@ -178,7 +180,7 @@ export function PharmacyHomeScreen() {
           <Div className="flex-row items-start justify-between pt-3">
             <Div>
               <P className="text-title-lg text-ink-900">Medicines made simple</P>
-              <P className="mt-1 text-body text-ink-500">Genuine medicines, delivered to your door.</P>
+              <P className="mt-1 text-body text-ink-500">Genuine medicines from trusted pharmacies.</P>
             </Div>
             <IconButton size={40} label="Cart" onClick={() => nav.navigate('cart')} className="relative">
               <ShoppingCart className="h-[18px] w-[18px] text-ink-700" strokeWidth={2.1} />
@@ -204,7 +206,7 @@ export function PharmacyHomeScreen() {
               </Span>
               <Div className="min-w-0 flex-1">
                 <P className="text-title-sm text-white">Upload prescription</P>
-                <P className="mt-0.5 text-body-sm text-white/70">Our pharmacist reviews it within 15 minutes</P>
+                <P className="mt-0.5 text-body-sm text-white/70">Attach it, then add your medicines</P>
               </Div>
               <ChevronRight className="h-[18px] w-[18px] shrink-0 text-white/60" />
             </Div>
@@ -371,7 +373,7 @@ export function MedicineSearchScreen() {
               <StateBlock
                 icon={<Pill className="h-[30px] w-[30px]" strokeWidth={1.9} />}
                 title={filter === 'All' && !category ? 'Medicines are on their way' : 'Nothing here yet'}
-                body={filter === 'All' && !category ? 'Our partner pharmacies are adding their medicines. Upload your prescription and a pharmacy will get them for you.' : 'Try another filter or category, or upload your prescription.'}
+                body={filter === 'All' && !category ? 'Our partner pharmacies are adding their medicines. Please check again soon.' : 'Try another filter or category, or upload your prescription.'}
               />
               <Div className="mt-5">
                 <Button variant="secondary" onClick={() => nav.navigate('rx-upload')}>
@@ -608,10 +610,17 @@ export function UploadScreen() {
       showToast('Wait for your upload to finish', 'caution')
       return
     }
-    if (latest && (uploadedHere || needsPrescription)) {
+    const empty = !lines.length
+    if (latest && (uploadedHere || needsPrescription || (empty && !attached))) {
       useCart.getState().attachPrescription({ source: 'upload', label: latest.name, uploadId: latest.id })
-    } else if (needsPrescription) {
+    } else if (needsPrescription || (empty && !attached)) {
       showToast('Add a prescription to continue', 'caution')
+      return
+    }
+    // An order needs its medicines listed, and the empty cart only leads back here.
+    if (empty) {
+      showToast('Prescription attached', 'success', 'Now add the medicines you need.')
+      nav.navigate('medicine-search', { params: { q: '' } })
       return
     }
     nav.navigate('cart')
@@ -1266,7 +1275,7 @@ const TRACK_REFRESH_MS = { out: 10_000, active: 20_000 }
 const CLOSED_STATUSES = ['delivered', 'cancelled', 'returned']
 
 /** The five steps as the hero's stepper labels them (short; the timeline has the full names). */
-const trackLabels = (rx: boolean) => ['Placed', rx ? 'Rx verified' : 'Confirmed', 'Packed', 'On the way', 'Delivered']
+const trackLabels = (rx: boolean, pickup?: boolean) => ['Placed', rx ? 'Rx verified' : 'Confirmed', 'Packed', ...(pickup ? ['Ready', 'Collected'] : ['On the way', 'Delivered'])]
 
 export function OrderTrackingScreen() {
   const nav = useNav()
@@ -1307,10 +1316,14 @@ export function OrderTrackingScreen() {
   const closedEarly = Boolean(order.cancelled)
   const rejected = isRxRejected(order)
   const rejectionNote = rxRejectionNote(order.cancelReason)
+  const uncollected = isNotCollected(order)
   const out = order.status === 'out_for_delivery'
   const unpaid = order.status === 'pending_payment'
   const checkingRx = LIVE && awaitsRxCheck(order)
   const cod = order.payment === 'Cash on delivery'
+  const pickup = Boolean(order.pickup)
+  const stages: readonly string[] = pickup ? [...PHARMACY_STAGES.slice(0, 3), 'Ready for pickup', 'Collected'] : PHARMACY_STAGES
+  const codLabel = pickup ? (order.status === 'delivered' ? 'Paid at the store' : 'Pay at the store') : 'Cash on delivery'
   const attempts = order.deliveryAttempts ?? []
   /** Live: the patient can cancel it themselves until the pharmacy packs it. */
   const cancellable = LIVE && canPatientCancel(order)
@@ -1345,7 +1358,7 @@ export function OrderTrackingScreen() {
     order.lines.forEach((l) => !cart.lines.some((c) => c.medicineId === l.medicineId) && cart.add(l.medicineId, l.qty))
     nav.navigate('rx-upload')
   }
-  const paidNote = LIVE ? (cod ? 'Cash on delivery' : order.paymentRequired ? 'Waiting for payment' : 'Payment received') : 'Payment received'
+  const paidNote = LIVE ? (cod ? codLabel : order.paymentRequired ? 'Waiting for payment' : 'Payment received') : 'Payment received'
   const rxNote = LIVE
     ? !order.rxRequired
       ? partnerName
@@ -1362,46 +1375,49 @@ export function OrderTrackingScreen() {
     { title: stepOneTitle, time: stageTime(1), body: rxNote, state: stateFor(1) },
     { title: PHARMACY_STAGES[2], time: stageTime(2), body: partnerName ? `At ${partnerName}` : order.partner, state: stateFor(2) },
     {
-      title: failed ? 'Delivery attempt failed' : PHARMACY_STAGES[3],
+      title: failed ? 'Delivery attempt failed' : stages[3],
       time: failed && lastFail?.endedAt ? when(lastFail.endedAt) : stageTime(3),
       body: failed
         ? `We couldn’t deliver it: ${failReason}. ${retryLeft ? 'We’ll try again, or call you to arrange a better time.' : 'The pharmacy will call you about what happens next.'}`
+        : pickup ? (out || finished ? `Your medicines are ready at ${partnerName ?? 'the store'}` : 'We’ll send you a pickup code when it’s ready')
         : order.rider.name ? `${order.rider.name} is on the way with your order` : 'A delivery partner brings your order',
       state: stateFor(3),
     },
-    { title: PHARMACY_STAGES[4], time: stageTime(4), body: finished ? order.etaWhen : `Expected ${(LIVE ? windowText : order.eta).replace('Today by ', 'by ')}`, state: stateFor(4) },
+    { title: stages[4], time: stageTime(4), body: finished ? order.etaWhen : pickup ? 'Give your pickup code at the counter' : `Expected ${(LIVE ? windowText : order.eta).replace('Today by ', 'by ')}`, state: stateFor(4) },
   ]
   // Closed early: the steps it reached, then how it ended.
   const steps: TimelineStep[] = closedEarly
     ? [
         ...progress.slice(0, 4).filter((_, i) => i === 0 || stageTime(i)).map((st) => ({ ...st, state: 'done' as const })),
         {
-          title: returned ? 'Returned to pharmacy' : rejected ? 'Prescription not accepted' : 'Order cancelled',
+          title: returned ? 'Returned to pharmacy' : rejected ? 'Prescription not accepted' : uncollected ? 'Not collected' : 'Order cancelled',
           time: order.cancelledAt,
-          body: returned ? returnReason(order.cancelReason) ?? 'We couldn’t deliver it' : rejected ? rejectionNote ?? 'The pharmacist couldn’t accept the prescription' : order.cancelReason ?? undefined,
+          body: returned ? returnReason(order.cancelReason) ?? 'We couldn’t deliver it' : rejected ? rejectionNote ?? 'The pharmacist couldn’t accept the prescription' : uncollected ? 'It wasn’t collected from the store, so it was cancelled' : order.cancelReason ?? undefined,
           state: 'failed',
         },
       ]
     : progress
 
-  const HeroIcon = closedEarly ? XCircle : failed ? AlertTriangle : finished ? BadgeCheck : out ? Truck : unpaid ? Hourglass : checkingRx ? ShieldCheck : Package
-  const caption = closedEarly ? (returned ? 'Returned' : 'Cancelled') : order.statusLabel ?? PHARMACY_STAGES[stage]
+  const HeroIcon = closedEarly ? XCircle : failed ? AlertTriangle : finished ? BadgeCheck : out && !pickup ? Truck : unpaid ? Hourglass : checkingRx ? ShieldCheck : Package
+  const caption = closedEarly ? (returned ? 'Returned' : uncollected ? 'Not collected' : 'Cancelled') : order.statusLabel ?? stages[stage]
   const title = rejected
     ? 'Prescription not accepted'
     : returned
       ? 'Returned to the pharmacy'
-      : cancelled
+      : uncollected
+        ? 'Order not collected'
+        : cancelled
         ? 'Order cancelled'
         : failed
           ? 'Delivery attempt failed'
           : finished
-            ? 'Delivered'
+            ? stages[4]
             : unpaid
               ? 'Waiting for your payment'
               : stage === 3
-                ? 'On its way to you'
+                ? pickup ? stages[3] : 'On its way to you'
                 : stage === 2
-                  ? 'Packed and ready to go'
+                  ? pickup ? 'Packed at the pharmacy' : 'Packed and ready to go'
                   : LIVE && stage < 1 && !partnerName
                     ? 'Finding a pharmacy'
                     : checkingRx
@@ -1419,7 +1435,7 @@ export function OrderTrackingScreen() {
         ? `Being checked by the pharmacist${partnerName ? ` at ${partnerName}` : ''}`
         : order.etaWhen
   const heroTone = closedEarly ? 'from-ink-600 to-ink-800' : failed ? 'from-caution-600 to-caution-700' : finished ? 'from-vital-600 to-vital-700' : 'from-brand-600 to-brand-900'
-  const labels = trackLabels(order.rxRequired !== false)
+  const labels = trackLabels(order.rxRequired !== false, pickup)
   // The step in progress, as the tracker shows it (live: the one after the last completed step).
   const current = LIVE && !finished ? Math.min(activeStep, labels.length - 1) : Math.min(stage, labels.length - 1)
 
@@ -1505,7 +1521,7 @@ export function OrderTrackingScreen() {
             </Div>
           )}
           {!closedEarly && !failed && !finished && (
-            <P className="mt-3 text-caption text-white/60">{`Step ${current + 1} of 5 · ${labels[current]}`}</P>
+            <P className="mt-3 text-caption text-white/60">{LIVE && activeStep > stage ? `Next: ${labels[current]}` : `Step ${current + 1} of 5 · ${labels[current]}`}</P>
           )}
 
           <Div className="mt-4 flex-row flex-wrap gap-2">
@@ -1521,7 +1537,7 @@ export function OrderTrackingScreen() {
             </Span>
             <Span className="flex-row items-center gap-1.5 rounded-chip bg-white/15 px-3 py-1.5">
               {cod ? <Banknote className="h-[13px] w-[13px] text-white/85" strokeWidth={2.2} /> : <CreditCard className="h-[13px] w-[13px] text-white/85" strokeWidth={2.2} />}
-              <Span className="text-caption font-semibold text-white">{cod ? 'Cash on delivery' : order.paymentRequired ? 'Payment pending' : 'Paid online'}</Span>
+              <Span className="text-caption font-semibold text-white">{cod ? codLabel : order.paymentRequired ? 'Payment pending' : 'Paid online'}</Span>
             </Span>
           </Div>
         </Div>
@@ -1534,16 +1550,20 @@ export function OrderTrackingScreen() {
                 {rejected ? <FileText className="h-[17px] w-[17px] text-critical-600" strokeWidth={2.2} /> : <XCircle className="h-[17px] w-[17px] text-critical-600" strokeWidth={2.2} />}
               </Span>
               <Div className="min-w-0 flex-1">
-                <P className="text-title-sm text-ink-900">{rejected ? 'Your prescription wasn’t accepted' : 'This order was cancelled'}</P>
+                <P className="text-title-sm text-ink-900">{rejected ? 'Your prescription wasn’t accepted' : uncollected ? 'This order wasn’t collected' : 'This order was cancelled'}</P>
                 <P className="mt-1 text-body-sm leading-[19px] text-ink-600">
                   {rejected
                     ? `The pharmacist${partnerName ? ` at ${partnerName}` : ''} couldn’t accept it${rejectionNote ? `: ${rejectionNote}` : ''}. Your order was cancelled.`
-                    : order.cancelReason
+                    : uncollected
+                      ? `It wasn’t collected from ${partnerName || 'the store'}${notCollectedReason(order.cancelReason) ? ` (${notCollectedReason(order.cancelReason)})` : ''}, so it was cancelled.`
+                      : order.cancelReason
                       ? `Reason: ${order.cancelReason}.`
                       : 'Your order was cancelled.'}{' '}
                   {order.refundAmount
                     ? `${rupee(order.refundAmount)} is being refunded to your original payment method; it usually arrives in 5–7 working days.`
-                    : cod
+                    : order.pickup
+                      ? 'You were to pay at the store, so nothing was charged.'
+                      : cod
                       ? 'It was cash on delivery, so nothing was charged.'
                       : 'Nothing was charged.'}
                 </P>
@@ -1582,7 +1602,7 @@ export function OrderTrackingScreen() {
           </Card>
         ) : null}
 
-        <OrderChangeCard code={order.id} status={order.status} cod={cod} />
+        <OrderChangeCard code={order.id} status={order.status} cod={cod} pickup={pickup} />
 
         {/* The code the rider asks for at the door: big, near the top, while it's on the way. */}
         {order.pickup && order.store && !order.cancelled ? <PickupStoreCard store={order.store} ready={out} /> : null}
@@ -1591,7 +1611,7 @@ export function OrderTrackingScreen() {
           <Banner
             tone="caution"
             icon={<Lock className="h-[16px] w-[16px] text-caution-700" strokeWidth={2.2} />}
-            title="Your delivery code is locked"
+            title={`Your ${pickup ? 'pickup' : 'delivery'} code is locked`}
             body="A wrong code was entered too many times. Contact KDC+ support and we’ll send you a new code."
             action="Help"
             onAction={() => nav.navigate('help')}
@@ -1658,10 +1678,10 @@ export function OrderTrackingScreen() {
         {attempts.length > 1 || lastFail ? <DeliveryAttemptsCard attempts={attempts} /> : null}
 
         <Card elevation="tile">
-          <P className="mb-1 text-[11px] font-bold uppercase tracking-[.1em] text-ink-500">Delivery details</P>
+          <P className="mb-1 text-[11px] font-bold uppercase tracking-[.1em] text-ink-500">{pickup ? 'Pickup details' : 'Delivery details'}</P>
           {[
-            { Icon: MapPin, label: 'Delivery address', value: order.address },
-            ...(windowText && !closedEarly ? [{ Icon: CalendarDays, label: 'Delivery window', value: windowText }] : []),
+            { Icon: MapPin, label: pickup ? 'Your address' : 'Delivery address', value: order.address },
+            ...(windowText && !closedEarly ? [{ Icon: CalendarDays, label: pickup ? 'Collect between' : 'Delivery window', value: windowText }] : []),
             { Icon: Building2, label: 'Pharmacy', value: partnerName ? [partnerName, order.partnerLocality && !partnerName.toLowerCase().includes(order.partnerLocality.toLowerCase()) ? order.partnerLocality : null].filter(Boolean).join(' · ') : LIVE ? 'Assigned to a KDC+ partner pharmacy shortly' : order.partner },
           ]
             .filter((row) => row.value)
@@ -1700,8 +1720,8 @@ export function OrderTrackingScreen() {
               <Div className="mt-3 border-t border-ink-100 pt-2">
                 <KeyValue label="Item total" value={rupee(order.bill.subtotal)} />
                 {order.bill.memberSaving > 0 && <KeyValue label="Member saving" value={`− ${rupee(order.bill.memberSaving)}`} tone="success" />}
-                <KeyValue label="Delivery fee" value={order.bill.deliveryFee > 0 ? rupee(order.bill.deliveryFee) : 'FREE'} tone={order.bill.deliveryFee > 0 ? 'default' : 'success'} />
-                <KeyValue label={cod && !finished ? 'To pay on delivery' : 'Total'} value={rupee(order.bill.total)} strong />
+                {!pickup && <KeyValue label="Delivery fee" value={order.bill.deliveryFee > 0 ? rupee(order.bill.deliveryFee) : 'FREE'} tone={order.bill.deliveryFee > 0 ? 'default' : 'success'} />}
+                <KeyValue label={cod && !finished ? (pickup ? 'To pay at the store' : 'To pay on delivery') : 'Total'} value={rupee(order.bill.total)} strong />
               </Div>
             ) : null}
           </Div>
@@ -1855,10 +1875,12 @@ const when = (at: string) => `${atToDay(at)}, ${atToTime(at)}`
 
 /** Where a store-pickup order is collected: the pharmacy, its address and phone, and directions. */
 function PickupStoreCard({ store, ready }: { store: NonNullable<PharmacyOrderT['store']>; ready: boolean }) {
+  const [lat, lng] = [Number(store.lat), Number(store.lng)]
+  const phone = store.phone?.replace(/[^\d+]/g, '') ?? ''
   const directions = () =>
     void Linking.openURL(
-      store.lat !== null && store.lng !== null
-        ? `https://www.google.com/maps/dir/?api=1&destination=${store.lat},${store.lng}`
+      store.lat !== null && store.lng !== null && Number.isFinite(lat) && Number.isFinite(lng)
+        ? `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`
         : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${store.name}, ${store.address}`)}`,
     )
   return (
@@ -1873,9 +1895,9 @@ function PickupStoreCard({ store, ready }: { store: NonNullable<PharmacyOrderT['
         <Button size="sm" variant="secondary" onClick={directions}>
           Directions
         </Button>
-        {store.phone ? (
-          <Button size="sm" variant="secondary" onClick={() => void Linking.openURL(`tel:${store.phone}`)}>
-            {`Call ${store.phone}`}
+        {phone ? (
+          <Button size="sm" variant="secondary" onClick={() => void Linking.openURL(`tel:${phone}`)}>
+            {`Call ${phone}`}
           </Button>
         ) : null}
       </Div>
@@ -1965,11 +1987,11 @@ const reloadOrder = (code: string) => {
 }
 
 /** The pharmacy's proposal on this order, waiting for the patient; or, after a decision, what happened. */
-function OrderChangeCard({ code, status, cod }: { code: string; status?: string; cod: boolean }) {
+function OrderChangeCard({ code, status, cod, pickup }: { code: string; status?: string; cod: boolean; pickup?: boolean }) {
   const changes = useAfterSales((s) => s.changes[code])
   const open = changes ? openChange(changes) : null
   const latest = changes?.[0] ?? null
-  if (open) return <ProposalCard key={open.code} code={code} change={open} cod={cod} />
+  if (open) return <ProposalCard key={open.code} code={code} change={open} cod={cod} pickup={pickup} />
   if (!latest || latest.status === 'proposed') return null
   const accepted = latest.status === 'accepted'
   if (!accepted && (status === 'delivered' || STOPPED.includes(status ?? ''))) return null
@@ -1983,7 +2005,7 @@ function OrderChangeCard({ code, status, cod }: { code: string; status?: string;
   )
 }
 
-function ProposalCard({ code, change: c, cod }: { code: string; change: OrderChange; cod: boolean }) {
+function ProposalCard({ code, change: c, cod, pickup }: { code: string; change: OrderChange; cod: boolean; pickup?: boolean }) {
   const now = useNow(1000)
   const [sheet, setSheet] = React.useState<'accept' | 'reject' | null>(null)
   const [busy, setBusy] = React.useState(false)
@@ -2043,7 +2065,7 @@ function ProposalCard({ code, change: c, cod }: { code: string; change: OrderCha
         <KeyValue label="Difference" value={signedRupees(c.differencePaise)} />
         {c.refundPaise ? <KeyValue label="Refund" value={`${paiseRupees(c.refundPaise)} to your payment method`} /> : null}
       </Div>
-      {dearer && cod ? <P className="mt-2 text-caption text-caution-700">It costs more: you’d pay {paiseRupees(c.newTotalPaise)} on delivery.</P> : null}
+      {dearer && cod ? <P className="mt-2 text-caption text-caution-700">It costs more: you’d pay {paiseRupees(c.newTotalPaise)} {pickup ? 'at the store' : 'on delivery'}.</P> : null}
       <P className="mt-3 text-caption leading-[17px] text-ink-500">
         {left ? `If you don’t answer in time, the pharmacy sends the order as placed or hands it to another pharmacy.` : 'This proposal has expired.'}
       </P>
@@ -2064,7 +2086,7 @@ function ProposalCard({ code, change: c, cod }: { code: string; change: OrderCha
         visible={sheet === 'accept'}
         onClose={() => !busy && setSheet(null)}
         title="Accept the change?"
-        subtitle={`New total ${paiseRupees(c.newTotalPaise)}${c.refundPaise ? ` · ${paiseRupees(c.refundPaise)} refunded` : cod ? ' · paid on delivery' : ''}`}
+        subtitle={`New total ${paiseRupees(c.newTotalPaise)}${c.refundPaise ? ` · ${paiseRupees(c.refundPaise)} refunded` : cod ? (pickup ? ' · paid at the store' : ' · paid on delivery') : ''}`}
         footer={
           <Button variant="success" loading={busy} onClick={() => void decide(true)}>
             Yes, accept change
@@ -2115,7 +2137,7 @@ function OrderReturnsCard({ code, status, lines }: { code: string; status?: stri
   const [flow, setFlow] = React.useState(false)
   const [withdrawing, setWithdrawing] = React.useState<ReturnView | null>(null)
   const [busy, setBusy] = React.useState(false)
-  const can = canRequestReturn(status, deliveredAt, now)
+  const can = canRequestReturn(status, deliveredAt, now, careRules.pharmacyReturnWindowDays)
   // The returns didn't load (the screen's own load failed): say so and offer a retry, rather than hiding the button.
   const [returnsFailed, setReturnsFailed] = React.useState(false)
   const retryReturns = () => {
@@ -2171,7 +2193,7 @@ function OrderReturnsCard({ code, status, lines }: { code: string; status?: stri
               <P className="text-caption tabular-nums text-ink-400">{r.code}</P>
             </Div>
             <StatusBadge tone={RETURN_STATUS_TONE[r.status]} dot={r.status === 'requested' || r.status === 'approved' || r.status === 'received'}>
-              {RETURN_STATUS_LABEL[r.status]}
+              {returnStatusLabel(r)}
             </StatusBadge>
           </Div>
           <Div className="mt-3">

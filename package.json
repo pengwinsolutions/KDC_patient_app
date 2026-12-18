@@ -3,11 +3,11 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "android": "sh scripts/adb-reverse.sh && react-native run-android",
-    "ios": "react-native run-ios",
+    "android": "sh scripts/adb-reverse.sh && react-native run-android --port 8085 --active-arch-only",
+    "ios": "react-native run-ios --port 8085",
     "lint": "eslint .",
-    "start": "react-native start",
-    "start:live": "react-native start --reset-cache",
+    "start": "react-native start --port 8085",
+    "start:live": "react-native start --port 8085 --reset-cache",
     "test": "jest"
   },
   "dependencies": {

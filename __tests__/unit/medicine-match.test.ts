@@ -45,6 +45,10 @@ describe('matching prescribed medicines to the catalogue', () => {
     const attached = { source: 'kdc' as const, label: 'x', items: [{ name: 'TELMA 40', generic: 'Telmisartan' }] }
     expect(rxCoverage(lines, medicines, attached, []).covered).toBe(true)
     expect(rxCoverage(lines, medicines, { ...attached, items: [{ name: 'Rosuvas 10', generic: '' }] }, [{ name: 'Telma 40', generic: '' }]).covered).toBe(false)
+    // Linked to the catalogue by the doctor: only that medicine counts, as the server checks it.
+    const linked = (medicineCode: string) => ({ ...attached, items: [{ name: 'TELMA 40', generic: 'Telmisartan', medicineCode }] })
+    expect(rxCoverage(lines, medicines, linked('t'), []).covered).toBe(true)
+    expect(rxCoverage(lines, medicines, linked('other'), []).covered).toBe(false)
   })
 })
 

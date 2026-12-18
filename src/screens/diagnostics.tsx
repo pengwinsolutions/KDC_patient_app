@@ -170,7 +170,7 @@ export function DiagnosticsHomeScreen() {
               </Span>
               <P className="mt-2 text-title-sm text-white">Home sample collection</P>
               <P className="mt-1 max-w-[220px] text-body-sm leading-[18px] text-white/75">
-                A trained phlebotomist visits you. Reports in 12 hours.
+                A trained phlebotomist visits you.{LIVE ? '' : ' Reports in 12 hours.'}
               </P>
             </Div>
           </Btn>
@@ -198,8 +198,8 @@ export function DiagnosticsHomeScreen() {
           </Div>
         </Div>
 
-        {/* Health packages */}
-        <Div className="pt-6">
+        {/* Health packages (and frequently booked, below): hidden while the catalogue is empty */}
+        {labTests.length > 0 && <Div className="pt-6">
           <SectionHeader
             title="Health packages"
             subtitle="Comprehensive screening"
@@ -233,17 +233,17 @@ export function DiagnosticsHomeScreen() {
               </Btn>
             ))}
           </HScroll>
-        </Div>
+        </Div>}
 
         {/* Frequently booked */}
-        <Div className="pt-6">
+        {labTests.length > 0 && <Div className="pt-6">
           <SectionHeader title="Frequently booked tests" action="See all" onAction={() => nav.navigate('test-search', { params: { q: '' } })} className="pb-3" />
           <Div className="gap-2.5 px-5">
             {labTests.slice(0, 3).map((t) => (
               <TestCard key={t.id} test={t} {...actions(t)} />
             ))}
           </Div>
-        </Div>
+        </Div>}
 
         {/* Trust */}
         <Div className="px-5 pt-6">
@@ -1184,7 +1184,7 @@ export function DiagnosticTrackingScreen() {
     {
       title: DIAGNOSTIC_STAGES[4],
       time: b.stageTimes?.[4],
-      body: finished ? 'Your report is ready to view' : 'Expected within 12 hours of collection',
+      body: finished ? 'Your report is ready to view' : LIVE ? 'We’ll tell you when your report is ready' : 'Expected within 12 hours of collection',
       state: stateFor(4),
       // Live: "Check status" only once the lab has opened a report to check (this screen already tracks the rest).
       meta: finished || !LIVE || reportCode ? (
@@ -1262,7 +1262,7 @@ export function DiagnosticTrackingScreen() {
                   : finished && LIVE
                     ? 'Open it below, and share it with your doctor'
                     : collected
-                      ? `${b.stageTimes?.[2] ? `${b.stageTimes[2]} · ` : ''}report expected within 12 hours`
+                      ? `${b.stageTimes?.[2] ? `${b.stageTimes[2]} · ` : ''}${LIVE ? 'we’ll tell you when your report is ready' : 'report expected within 12 hours'}`
                       : [b.slot, tech].filter(Boolean).join(' · ')}
               </P>
             </Div>
@@ -1404,6 +1404,16 @@ export function DiagnosticTrackingScreen() {
                         : 'Cash / UPI at door'}
             </Span>
           </Div>
+          {/* Cash for a person added at the door; the bill above doesn't include it. */}
+          {LIVE && b.bill?.cashDue && (!cancelled || b.bill.cashDueCollected) ? (
+            <Div className="mt-3 flex-row items-center justify-between gap-3 rounded-tile bg-caution-50 p-3">
+              <Div className="min-w-0 flex-1">
+                <P className="text-caption text-ink-500">Added at the visit</P>
+                <P className="mt-0.5 text-title-sm tabular-nums text-ink-900">{rupee(b.bill.cashDue)}</P>
+              </Div>
+              <Span className={`text-caption font-bold ${b.bill.cashDueCollected ? 'text-vital-700' : 'text-caution-700'}`}>{b.bill.cashDueCollected ? 'Paid at collection' : `Pay the technician${b.bill.cashDueOutstanding ? ` ${rupee(b.bill.cashDueOutstanding)}` : ''}`}</Span>
+            </Div>
+          ) : null}
           {LIVE && cancelled && (b.refunded ?? 0) > 0 && (
             <P className="mt-3 text-body-sm leading-[19px] text-ink-600">
               {b.paymentType === 'cash' ? `${rupee(b.refunded!)} you paid in cash is being returned. Our team will contact you.` : `${rupee(b.refunded!)} refunded to the original payment method. It can take ${REFUND_DAYS} to show.`}
@@ -1519,6 +1529,7 @@ function LiveLabReportScreen() {
                 </Span>
                 <Div className="min-w-0 flex-1">
                   <P className="text-title-sm leading-[21px] text-ink-900">{detail.name}</P>
+                  {detail.person ? <P className="mt-0.5 text-body-sm font-semibold text-ink-800">For {detail.person}</P> : null}
                   <P className="mt-0.5 text-body-sm text-ink-500">{[detail.lab, detail.branch].filter(Boolean).join(' · ')}</P>
                 </Div>
                 <StatusBadge tone={ready ? 'success' : 'neutral'} dot={ready}>
@@ -1886,7 +1897,7 @@ export function LabReportsScreen() {
         )}
 
         {visible.length === 0 && (
-          <NoResultsBody body={labReports.length ? 'No reports match this search. Try the test name or the lab.' : 'No lab reports yet. Reports from tests you book on KDC+ appear here once the lab releases them.'} />
+          <NoResultsBody title={labReports.length ? undefined : 'No lab reports yet'} body={labReports.length ? 'No reports match this search. Try the test name or the lab.' : 'Reports from tests you book on KDC+ appear here once the lab releases them.'} />
         )}
 
         {months.map((m) => (
@@ -1932,6 +1943,7 @@ export function LabReportsScreen() {
                           {r.status === 'processing' ? 'Processing' : 'Ready'}
                         </StatusBadge>
                       </Div>
+                      {r.person ? <P className="mt-0.5 truncate text-caption font-semibold text-ink-700">For {r.person}</P> : null}
                       <P className="mt-0.5 truncate text-caption text-ink-400">
                         {r.lab} · {r.date}
                       </P>
@@ -1961,7 +1973,7 @@ export function LabReportsScreen() {
           </Div>
         ))}
 
-        <Div className="flex-row items-start gap-2.5 rounded-tile bg-white p-3.5 shadow-tile">
+        <Div className="mt-6 flex-row items-start gap-2.5 rounded-tile bg-white p-3.5 shadow-tile">
           <ShieldCheck className="mt-[1px] h-[16px] w-[16px] shrink-0 text-brand-600" strokeWidth={2.2} />
           <P className="text-body-sm leading-[19px] text-ink-600">
             Reports booked through KDC+ arrive here automatically. You can also upload a report from an outside lab.

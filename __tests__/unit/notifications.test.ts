@@ -2,7 +2,7 @@
  * Notifications: every kind opens the right screen (from the inbox or a push), and the inbox only
  * reloads when the server's unread count says something changed.
  */
-import { notificationRoute } from '../../src/services/live/notifications'
+import { notificationRoute, toNotification } from '../../src/services/live/notifications'
 import { pushRoute } from '../../src/notifications/push'
 import type { NotificationItem } from '../../src/types'
 
@@ -22,6 +22,14 @@ describe('where a notification opens', () => {
     ['support_ticket', 'support-ticket', { id: 'KDC-X-1' }],
   ])('%s → %s', (type, screen, params) => {
     expect(notificationRoute(item(type))).toEqual({ screen, params })
+  })
+
+  it('a medicine return opens its order, also from older notices that carry the return’s code', () => {
+    const data = { type: 'order', code: 'KDC-RT-1', order: 'KDC-PH-1' }
+    const row = { id: 1, event: 'order.return_updated', category: 'Pharmacy', title: 't', body: 'b', data, unread: true, createdAt: '2026-12-01T05:00:00Z', group: 'Today' as const }
+    expect(toNotification(row).target).toEqual({ type: 'order', code: 'KDC-PH-1' })
+    expect(toNotification({ ...row, data: { type: 'order', code: 'KDC-PH-1' } }).target?.code).toBe('KDC-PH-1')
+    expect(pushRoute({ data: { ...data, event: 'order.return_updated' } })).toEqual({ screen: 'order-tracking', params: { id: 'KDC-PH-1' } })
   })
 
   it('opens nothing for an unknown kind or without a code', () => {

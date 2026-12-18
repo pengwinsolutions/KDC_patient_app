@@ -128,10 +128,13 @@ export function StickyBar({
   children,
   className = '',
   blur: _blur = true,
+  lift = 0,
 }: {
   children: React.ReactNode
   className?: string
   blur?: boolean
+  /** Raise the bar this far (the open keyboard's height), for bars with a text field in them. */
+  lift?: number
 }) {
   const reportHeight = useContext(FooterLayout)
   const liveBottom = useContext(SafeAreaInsetsContext)?.bottom
@@ -143,7 +146,7 @@ export function StickyBar({
         // Solid: React Native has no backdrop blur, so a see-through bar shows the page behind it.
         'bg-white'
       } ${className}`}
-      style={{ paddingBottom: stickyBarBottom(liveBottom) }}
+      style={lift > 0 ? { bottom: lift, paddingBottom: 12 } : { paddingBottom: stickyBarBottom(liveBottom) }}
       // Its Screen keeps the end of the page above this height.
       onLayout={(e: { nativeEvent: { layout: { height: number } } }) => reportHeight?.(e.nativeEvent.layout.height)}
     >

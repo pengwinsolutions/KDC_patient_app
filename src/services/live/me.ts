@@ -6,7 +6,8 @@ import type { Profile } from '../../types'
 import { useProfile } from '../../store/profile'
 import { useSession } from '../../store/session'
 import { formatMobile, maskMobile } from '../../validation/schemas'
-import { api } from './http'
+import { api, download, upload } from './http'
+import type { PickedFile } from '../documents'
 import { ServiceError } from '../errors'
 import { dayToIso, isoToDay, lower, titleCase } from './map'
 import { networkCode, networkLabel } from '../../domain/mobileNetwork'
@@ -35,6 +36,9 @@ export interface MeView {
 /** The account holder's member id (their own records, bookings and timeline). */
 export let selfMemberId: number | null = null
 
+/** The profile photo, fetched once per file (it needs the session) and kept in memory only. */
+let photo: { id: number; uri: string } | null = null
+
 export function toProfile(me: MeView): Profile {
   const name = me.name ?? ''
   return {
@@ -49,7 +53,7 @@ export function toProfile(me: MeView): Profile {
     age: me.age ?? 0,
     gender: titleCase(me.gender),
     bloodGroup: me.bloodGroup ?? '',
-    photo: undefined,
+    photo: photo && photo.id === me.photoFileId ? photo.uri : undefined,
     city: me.city ?? '',
     state: me.state ?? '',
     area: me.area ?? '',
@@ -67,6 +71,15 @@ function adopt(me: MeView): Profile {
     ;(require('./doctors') as typeof import('./doctors')).loadFeatured().catch(() => {})
   }
   useSession.setState({ profileComplete: me.profileCompleted, mobile: me.mobile })
+  const id = me.photoFileId
+  if (id && photo?.id !== id) {
+    download(`files/${id}/content`, 'photo')
+      .then((f) => {
+        photo = { id, uri: f.dataUri }
+        useProfile.getState().setProfile({ ...useProfile.getState().profile, photo: f.dataUri })
+      })
+      .catch(() => undefined) // initials stay
+  }
   return profile
 }
 
@@ -80,7 +93,7 @@ export async function loadMe(): Promise<MeView> {
 /** Profile fields newer than some deployed servers: left out (with a retry) when the server refuses them. */
 const NEWER_FIELDS = ['mobileNetwork', 'state', 'area']
 
-export async function saveProfile(p: Pick<Profile, 'name' | 'dob' | 'gender' | 'email' | 'bloodGroup' | 'mobileNetwork' | 'state' | 'area'> & { city?: string }, consent = false): Promise<Profile> {
+export async function saveProfile(p: Pick<Profile, 'name' | 'dob' | 'gender' | 'email' | 'bloodGroup' | 'mobileNetwork' | 'state' | 'area'> & { city?: string }, consent = false, photoFile?: PickedFile | null): Promise<Profile> {
   const body: Record<string, unknown> = {
     name: p.name.trim(),
     dob: dayToIso(p.dob),
@@ -94,6 +107,11 @@ export async function saveProfile(p: Pick<Profile, 'name' | 'dob' | 'gender' | '
   if (p.state?.trim()) body.state = p.state.trim()
   if (p.area?.trim()) body.area = p.area.trim()
   if (consent) body.consent = true
+  if (photoFile?.uri) {
+    const uploaded = await upload('avatar', photoFile)
+    body.photoFileId = uploaded.id
+    photo = { id: uploaded.id, uri: photoFile.uri }
+  }
   // A server from before these fields were added refuses them as unknown: save the rest.
   for (;;) {
     try {
@@ -108,4 +126,5 @@ export async function saveProfile(p: Pick<Profile, 'name' | 'dob' | 'gender' | '
 
 export function clearMe() {
   selfMemberId = null
+  photo = null
 }

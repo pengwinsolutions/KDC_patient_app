@@ -73,6 +73,7 @@ export function toDoc(p: PrescriptionView): PrescriptionDoc {
     advice: p.advice ?? [],
     investigations: p.investigations ?? [],
     followUp: followUpLine(p.followUp),
+    ...(p.followUp?.required && p.followUp.date ? { followUpDate: p.followUp.date } : {}),
     active: p.active,
     ...(p.mode === 'video' || p.mode === 'audio' || p.mode === 'clinic' ? { mode: p.mode } : {}),
     ...(p.pharmacy ? { pharmacy: { name: p.pharmacy.name, address: p.pharmacy.address, phone: p.pharmacy.phone, status: p.pharmacy.status, dispensedAt: p.pharmacy.dispensedAt } } : {}),

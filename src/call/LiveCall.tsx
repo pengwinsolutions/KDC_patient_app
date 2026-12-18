@@ -12,7 +12,7 @@ import { Screen, DEVICE } from '../components/ui/Screen'
 import { Button, IconButton } from '../components/ui/Button'
 import { Avatar, VerifiedMark } from '../components/ui/Display'
 import { formatTimer } from '../domain/schedule'
-import { reportConnection, type MediaCredentials } from '../services/live/consultations'
+import { QUALITY_SAMPLE_MS, qualitySample, reportConnection, reportQuality, type MediaCredentials, type PacketCount, type StreamStats } from '../services/live/consultations'
 import { requestCallPermissions, type CallMode } from './permissions'
 import { SelfViewFrame } from './SelfViewFrame';
 import { useHardwareBack } from '../hooks/useHardwareBack'
@@ -35,6 +35,10 @@ interface LiveCallProps {
   startedAt: number | null
   /** The server says the consultation is over. */
   ended: boolean
+  /** The doctor is late: choose another time for free. Shown until they're on the call. */
+  onReschedule?: () => void
+  /** The connection is gone for good: join again with fresh credentials. */
+  onRejoin?: () => void
   /** Leave the call (and the waiting room). */
   onLeave: () => void
   /** After the consultation ended: on to feedback. */
@@ -88,7 +92,7 @@ export function LiveCall(props: LiveCallProps) {
 type Link = 'connecting' | 'connected' | 'reconnecting' | 'lost'
 
 /** Inside the room: the picture, the state and the controls. */
-function CallStage({ mode, code, doctor, startedAt, ended, onLeave, onFinished }: LiveCallProps) {
+function CallStage({ mode, code, doctor, startedAt, ended, onReschedule, onRejoin, onLeave, onFinished }: LiveCallProps) {
   const [link, setLink] = React.useState<Link>('connecting')
   const [weak, setWeak] = React.useState(false)
   const [connectedAt, setConnectedAt] = React.useState<number | null>(null)
@@ -142,6 +146,28 @@ function CallStage({ mode, code, doctor, startedAt, ended, onLeave, onFinished }
   const localId = room.localParticipant?.id
   const remoteIds = [...(room.participants?.values() ?? [])].filter((p) => !p.local && p.id !== localId).map((p) => p.id)
   const doctorId = remoteIds[0]
+  // Call quality for the admin's history and figures: sampled from the doctor's incoming streams.
+  const doctorStreams = useParticipant(doctorId ?? '')
+  const doctorRef = React.useRef(doctorStreams)
+  doctorRef.current = doctorStreams
+  React.useEffect(() => {
+    if (link !== 'connected' || !doctorId || ended) return
+    let prev: PacketCount | null = null
+    const tick = async () => {
+      const p = doctorRef.current as unknown as { getAudioStats?: () => Promise<StreamStats[]>; getVideoStats?: () => Promise<StreamStats[]> }
+      if (typeof p.getAudioStats !== 'function') return
+      const [audio, video] = await Promise.all([
+        p.getAudioStats().catch(() => []),
+        typeof p.getVideoStats === 'function' ? p.getVideoStats().catch(() => []) : Promise.resolve([]),
+      ])
+      const { sample, count } = qualitySample(prev, [...(audio ?? []), ...(video ?? [])])
+      prev = count
+      if (sample) await reportQuality(code, sample).catch(() => undefined)
+    }
+    const timer = setInterval(() => void tick().catch(() => undefined), QUALITY_SAMPLE_MS)
+    return () => clearInterval(timer)
+  }, [link, doctorId, ended, code])
+
   // Tap the small tile to swap: your camera full screen, the doctor in the tile.
   const [swapped, setSwapped] = React.useState(false)
   const doctorPresent = remoteIds.length > 0
@@ -200,7 +226,9 @@ function CallStage({ mode, code, doctor, startedAt, ended, onLeave, onFinished }
 
   const status = ended
     ? 'The consultation has ended'
-    : link === 'reconnecting' || link === 'lost'
+    : link === 'lost'
+      ? 'Connection lost'
+    : link === 'reconnecting'
       ? 'Reconnecting…'
       : link === 'connecting'
         ? 'Connecting…'
@@ -210,7 +238,7 @@ function CallStage({ mode, code, doctor, startedAt, ended, onLeave, onFinished }
             ? `${doctor.name} left the call. Waiting for them to rejoin…`
             : `Waiting for ${doctor.name} to join`
   const seconds = useCallSeconds(doctorPresent ? (startedAt ?? connectedAt) : null)
-  const poor = weak || link === 'reconnecting'
+  const poor = weak || link === 'reconnecting' || link === 'lost'
 
   const controls = (
     <Div className="flex-row items-center justify-center gap-3 rounded-[26px] bg-white/10 p-2.5 ring-1 ring-inset ring-white/14">
@@ -268,6 +296,12 @@ function CallStage({ mode, code, doctor, startedAt, ended, onLeave, onFinished }
 
   const footer = (
     <Div className="absolute inset-x-0 px-5" style={{ bottom: DEVICE.safeBottom + 14 }}>
+      {link === 'lost' && onRejoin && !ended && (
+        <Button className="mb-3" onClick={onRejoin}>Rejoin</Button>
+      )}
+      {onReschedule && !ended && !doctorPresent && (
+        <Button variant="secondary" className="mb-3" onClick={onReschedule}>Doctor hasn’t joined? Reschedule for free</Button>
+      )}
       {ended ? <Button onClick={finish} variant="success">Continue</Button> : controls}
     </Div>
   )

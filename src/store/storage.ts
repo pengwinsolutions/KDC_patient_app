@@ -8,9 +8,11 @@ const INSTALL_ID_KEY = 'install-id'
 /**
  * Live builds keep the patient's data in memory only: it is reloaded from the server on
  * every launch and nothing about their health, family, orders or payments is written to
- * the phone. Only these stores persist (the intro was seen; the last mobile number).
+ * the phone. Only these stores persist (the intro was seen; the last mobile number) and the
+ * cart, so closing the app doesn't lose a half-built order. Sign-out resets the cart, which
+ * writes it back empty.
  */
-const LIVE_PERSISTED = new Set(['session', INSTALL_ID_KEY])
+const LIVE_PERSISTED = new Set(['session', 'cart', INSTALL_ID_KEY])
 
 const stateStorage: StateStorage = {
   getItem: (name) => (LIVE && !LIVE_PERSISTED.has(name) ? null : mmkv.getString(name) ?? null),
@@ -44,4 +46,11 @@ export function installId(): string {
     mmkv.set(INSTALL_ID_KEY, id)
   }
   return id
+}
+
+/** True once per install: the first call before this app install has an id (and gives it one). */
+export function firstLaunch(): boolean {
+  const first = !mmkv.getString(INSTALL_ID_KEY)
+  installId()
+  return first
 }

@@ -1,5 +1,6 @@
-import { Btn, Div, P, Span } from '../components/primitives/index'
+import { Btn, Div, Img, P, Span } from '../components/primitives/index'
 import React from 'react'
+import { useIsFocused } from '@react-navigation/native'
 import { Button } from '../components/ui/Button'
 import {
   Bell,
@@ -44,11 +45,51 @@ import { openDirections } from '../flows/directions'
 import { StateBlock } from '../components/ui/Feedback'
 import { LIVE } from '../services/config'
 import { featureOn, modeOn, useAppConfig } from '../store/appConfig'
+import { Linking } from 'react-native'
+import { useBanners } from '../hooks/queries'
+import { services } from '../services'
+import { bannerTarget, type Banner } from '../services/content'
+import { AssistantFab } from './assistant-card'
 
 /** "Good morning / afternoon / evening" by the phone's clock (it said "Good morning" all day). */
 export function greeting(now: Date = new Date()): string {
   const h = now.getHours()
   return h < 5 ? 'Good evening' : h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening'
+}
+
+/* -------------------------------------------------- Admin banners */
+
+/** Published home banners (Admin → Content). Nothing shows while loading, when there are none, or on failure. */
+function HomeBanners() {
+  const nav = useNav()
+  const banners = useBanners('home_hero').data ?? []
+  if (!banners.length) return null
+  const open = (b: Banner) => {
+    void services.content.bannerClicked(b.id).catch(() => {})
+    const target = bannerTarget(b.link)
+    if (target && 'url' in target) void Linking.openURL(target.url).catch(() => {})
+    else if (target) nav.navigate(target.screen)
+  }
+  return (
+    <Div className="mt-5 gap-2.5 px-5">
+      {banners.slice(0, 3).map((b) => (
+        <Btn key={b.id} onPress={() => open(b)} accessibilityLabel={b.title} className="tap flex-row items-center gap-3 overflow-hidden rounded-card bg-white p-3.5 shadow-tile">
+          {b.imageUrl ? (
+            <Img src={b.imageUrl} alt="" className="h-[48px] w-[48px] shrink-0 rounded-tile object-cover" />
+          ) : (
+            <Span className="flex-col h-[40px] w-[40px] shrink-0 items-center justify-center rounded-tile bg-brand-50">
+              <Sparkles className="h-[18px] w-[18px] text-brand-600" strokeWidth={2.2} />
+            </Span>
+          )}
+          <Span className="min-w-0 flex-1">
+            <Span className="block text-body font-bold text-ink-900">{b.title}</Span>
+            {b.subtitle ? <Span className="mt-0.5 block text-caption leading-[16px] text-ink-500">{b.subtitle}</Span> : null}
+          </Span>
+          <ChevronRight className="h-[17px] w-[17px] shrink-0 text-ink-400" />
+        </Btn>
+      ))}
+    </Div>
+  )
 }
 
 /* -------------------------------------------------- Consultation launcher */
@@ -77,6 +118,11 @@ const QUICK = [
 
 export function HomeScreen() {
   const nav = useNav()
+  // Back on Home, a type picked here earlier no longer applies: a booking started elsewhere asks for it.
+  const focused = useIsFocused()
+  React.useEffect(() => {
+    if (focused) useBooking.getState().clearPresetMode()
+  }, [focused])
   const appointments = useAppointments((s) => s.items)
   const upcoming = upcomingOf(appointments)[0]
   // A consultation the doctor is running right now: the patient can rejoin it from the top of Home.
@@ -185,7 +231,7 @@ export function HomeScreen() {
                 key={s.id}
                 accessibilityLabel={`${s.label}: ${s.sub}`}
                 onPress={() => {
-                  useBooking.getState().setMode(s.id)
+                  useBooking.getState().chooseMode(s.id)
                   nav.navigate('doctor-search', { tab: 'doctors' })
                 }}
                 className={`tap relative min-h-[164px] flex-col overflow-hidden rounded-card p-4 text-left ${s.card} ${s.dark ? 'shadow-card' : 'border border-ink-100 shadow-tile'}`}
@@ -216,7 +262,7 @@ export function HomeScreen() {
         {(labOn || pharmacyOn) && (
           <Div className="mt-6 px-5">
             <P className="text-title-md text-ink-900">Tests & medicines</P>
-            <P className="mt-1 text-body-sm text-ink-500">Lab tests at home and medicines to your door.</P>
+            <P className="mt-1 text-body-sm text-ink-500">Lab tests at home and genuine medicines.</P>
             <Div className={`mt-3.5 gap-2.5 ${labOn && pharmacyOn ? 'grid-cols-2 items-stretch' : ''}`}>
               {labOn && (
                 <Btn
@@ -249,7 +295,7 @@ export function HomeScreen() {
                     <Pill className="h-[21px] w-[21px] text-white" strokeWidth={2.2} />
                   </Span>
                   <P className="mt-3 text-body-lg font-bold leading-[21px] text-white">Order medicines</P>
-                  <P className="mt-1 text-caption leading-[16px] text-white/80">Delivered to your door from trusted pharmacies</P>
+                  <P className="mt-1 text-caption leading-[16px] text-white/80">Genuine medicines from trusted pharmacies</P>
                   <Span className="min-h-[14px] flex-1" />
                   <Span className="mt-auto flex-row items-center gap-1 self-start rounded-chip bg-white px-3 py-[7px] text-caption font-bold text-brand-700">
                     Order now <ChevronRight className="h-[14px] w-[14px] text-brand-700" strokeWidth={2.8} />
@@ -308,6 +354,8 @@ export function HomeScreen() {
           </Btn>
         </Div>
         )}
+
+        <HomeBanners />
 
         {/* -------------------------------------------- Upcoming appointment */}
         <Div className="mt-6 px-5">
@@ -495,6 +543,7 @@ export function HomeScreen() {
         </Deferred>
       </Div>
 
+      <AssistantFab />
       <BottomNav active="home" />
     </Screen>
   )

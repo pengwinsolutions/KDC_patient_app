@@ -172,6 +172,18 @@ export function deliveryWindow(stored: string, now: Date = new Date()): string {
   return `${label} · ${m[3]}`
 }
 
+/** Whether a stored "11 Dec, 2–5 PM" window is on an earlier IST day than today (the year is implied). */
+export function windowPassed(stored: string, now: Date = new Date()): boolean {
+  const m = /^(\d{1,2}) ([A-Z][a-z]{2}),/.exec(stored)
+  if (!m) return false
+  const ist = new Date(now.getTime() + 5.5 * 3_600_000)
+  const y = ist.getUTCFullYear()
+  const today = Date.UTC(y, ist.getUTCMonth(), ist.getUTCDate())
+  let t = Date.UTC(y, MONTHS.indexOf(m[2]), Number(m[1]))
+  if (t - today > 180 * 86_400_000) t = Date.UTC(y - 1, MONTHS.indexOf(m[2]), Number(m[1])) // "28 Dec" seen on 2 Jan
+  return t < today
+}
+
 export function toPharmacyOrder(o: ApiPharmacyOrder): PharmacyOrder {
   const cancelled = o.status === 'cancelled' || o.status === 'returned'
   const delivered = o.status === 'delivered'
@@ -202,7 +214,9 @@ export function toPharmacyOrder(o: ApiPharmacyOrder): PharmacyOrder {
             ? o.status === 'out_for_delivery'
               ? 'Ready to collect at the store'
               : `Collect ${slot}`
-            : `Arriving ${slot}`,
+            : windowPassed(o.deliverySlot)
+              ? `Running late · was due ${slot}`
+              : `Arriving ${slot}`,
     lines: o.lines.map((l) => ({ medicineId: l.medicineCode, qty: l.qty, name: l.name, price: num(l.unitPrice) })),
     amount: num(o.bill.total),
     address: addressLine(o.address),

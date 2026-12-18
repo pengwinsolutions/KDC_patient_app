@@ -702,9 +702,12 @@ export function DoctorProfileScreen() {
               <ChevronRight className="h-[20px] w-[20px] rotate-180" strokeWidth={2.4} />
             </IconButton>
             <Div className="flex-row gap-2">
-              <IconButton size={38} tone="glass" label="Share" onClick={() => showToast('Profile link copied', 'success', d.name)}>
-                <Share2 className="h-[16px] w-[16px]" strokeWidth={2.2} />
-              </IconButton>
+              {/* Live: there is no public profile link to share yet. */}
+              {!LIVE && (
+                <IconButton size={38} tone="glass" label="Share" onClick={() => showToast('Profile link copied', 'success', d.name)}>
+                  <Share2 className="h-[16px] w-[16px]" strokeWidth={2.2} />
+                </IconButton>
+              )}
               <IconButton
                 size={38}
                 tone={saved ? 'glassActive' : 'glass'}
@@ -766,7 +769,10 @@ export function DoctorProfileScreen() {
 
         {/* Availability */}
         <Div className="mt-6">
-          <SectionHeader title="Next availability" action="Full calendar" onAction={() => nav.navigate('select-date')} className="pb-3" />
+          <SectionHeader title="Next availability" action="Full calendar" onAction={() => {
+            if (LIVE && booking.mode !== liveMode) booking.setMode(liveMode)
+            nav.navigate('select-date')
+          }} className="pb-3" />
           <DateStrip
             days={days}
             selected={booking.date.day}

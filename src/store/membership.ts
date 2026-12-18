@@ -23,7 +23,7 @@ interface MembershipState extends MembershipRecord {
   reset: () => void
 }
 
-const EMPTY: MembershipRecord = { status: 'none', planId: '', since: '', renews: '', daysLeft: 0, autoRenew: false, ledger: [] }
+const EMPTY: MembershipRecord = { status: 'none', planId: '', since: '', renews: '', daysLeft: 0, autoRenew: false, ledger: [], paidTotal: undefined, planName: undefined, planMonths: undefined }
 
 const seed = LIVE
   ? { ...EMPTY, pickedPlanId: '', plans: [] as Plan[], rates: null, code: null }

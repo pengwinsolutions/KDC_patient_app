@@ -15,11 +15,16 @@ interface BookingDraft {
   patientId: string
   /** Set when the date and slot steps are changing an existing appointment. */
   reschedulingId: string | null
+  /** The type the patient already picked on Home (Video consult / Clinic visit): the type step isn't asked again. */
+  presetMode?: ConsultMode | null
 }
 
 interface BookingState extends BookingDraft {
   selectDoctor: (doctorId: string) => void
   setMode: (mode: ConsultMode) => void
+  /** Picked on Home before choosing a doctor. */
+  chooseMode: (mode: ConsultMode) => void
+  clearPresetMode: () => void
   setClinic: (clinicId: string) => void
   setDate: (date: CalendarDate) => void
   setSlot: (date: CalendarDate, time: string) => void
@@ -54,6 +59,8 @@ export const useBooking = create<BookingState>()(
       selectDoctor: (doctorId) =>
         set((s) => (LIVE && s.doctorId !== doctorId ? { doctorId, reschedulingId: null, time: null, date: MOCK_TODAY } : { doctorId, reschedulingId: null })),
       setMode: (mode) => set({ mode }),
+      chooseMode: (mode) => set({ mode, presetMode: mode }),
+      clearPresetMode: () => set({ presetMode: null }),
       setClinic: (clinicId) => set({ clinicId }),
       setDate: (date) => set((s) => (sameDate(s.date, date) ? s : { date, time: null })),
       setSlot: (date, time) => set({ date, time }),

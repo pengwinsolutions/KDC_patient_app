@@ -10,7 +10,7 @@ jest.mock('../../src/navigation/navigation', () => ({
   MAIN: 'main',
   resetAction: jest.fn(),
 }))
-jest.mock('@react-navigation/native', () => ({ useNavigation: () => ({ setOptions: jest.fn() }) }))
+jest.mock('@react-navigation/native', () => ({ useNavigation: () => ({ setOptions: jest.fn() }), useIsFocused: () => true }))
 
 afterEach(cleanup)
 
@@ -20,8 +20,8 @@ describe('every screen in the registry', () => {
     resetNav()
   })
 
-  test('registry has all 84 screens', () => {
-    expect(SCREENS).toHaveLength(84)
+  test('registry has all 85 screens', () => {
+    expect(SCREENS).toHaveLength(85)
   })
 
   test.each(SCREENS.map((s) => [s.id, s.Component] as const))('%s renders', async (_id, Component) => {

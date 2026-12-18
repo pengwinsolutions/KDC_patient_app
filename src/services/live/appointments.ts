@@ -38,6 +38,7 @@ export interface AppointmentView {
   feedback: { rating: number; tags: string[]; note: string | null } | null
   canCancel: boolean
   canReschedule: boolean
+  doctorLate?: boolean
   canGiveFeedback: boolean
 }
 
@@ -106,12 +107,15 @@ export function toAppointment(v: AppointmentView): Appointment {
     feedback: v.feedback ? { rating: v.feedback.rating, tags: v.feedback.tags, note: v.feedback.note ?? '' } : undefined,
     memberId: member ? String(member.id) : undefined,
     startsAt: v.startsAt,
+    durationMin: v.durationMin,
+    missed: v.status === 'no_show' ? true : undefined,
     paymentStatus: v.paymentStatus,
     refundAmount: v.cancellation?.refundAmount != null ? num(v.cancellation.refundAmount) : undefined,
     lateFee: v.cancellation?.lateFee != null ? num(v.cancellation.lateFee) : undefined,
     lateMinutes: v.lateMinutes ?? undefined,
     canCancel: v.canCancel,
     canReschedule: v.canReschedule,
+    doctorLate: v.doctorLate,
     canGiveFeedback: v.canGiveFeedback,
     prescriptionCode: v.prescriptionCode ?? undefined,
     paymentRequired: v.status === 'pending_payment' && v.paymentRequired ? true : undefined,
@@ -129,11 +133,12 @@ async function scope(name: 'upcoming' | 'completed' | 'cancelled'): Promise<Appo
 /**
  * Everything the appointments tab shows: upcoming, completed, cancelled and missed. A slot still
  * held for payment shows too (with Pay now and Cancel), so a hold left behind by a closed app can
- * be paid or released; it counts toward the server's limit of open holds. Lapsed holds are left out.
+ * be paid or released; it counts toward the server's limit of open holds. Lapsed holds are left out,
+ * also once the server has cancelled them: nothing was booked or paid.
  */
 export async function listAppointments(): Promise<Appointment[]> {
   const [upcoming, completed, cancelled] = await Promise.all([scope('upcoming'), scope('completed'), scope('cancelled')])
-  return [...upcoming.filter((v) => v.status !== 'pending_payment' || liveHold(v)), ...completed, ...cancelled].map(toAppointment)
+  return [...upcoming.filter((v) => v.status !== 'pending_payment' || liveHold(v)), ...completed, ...cancelled.filter((v) => !(v.status === 'cancelled' && v.paymentStatus === 'unpaid'))].map(toAppointment)
 }
 
 /**

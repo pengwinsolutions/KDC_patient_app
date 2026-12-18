@@ -12,6 +12,7 @@ import { SearchInput } from '../components/ui/Inputs'
 import { PrescriptionCard } from '../components/cards/index'
 import { Logo, EcgLine } from '../components/ui/Logo'
 import { useNav } from '../navigation/navigation'
+import { useBooking } from '../store/booking'
 import { getDoctor, getPrescription, useCatalog } from '../store/catalog'
 import { orderPrescription, reorderSummary } from '../flows/prescriptions'
 import { showToast } from '../store/toast'
@@ -38,6 +39,12 @@ export function PrescriptionScreen() {
     : catalogDoctor
   const [ordering, setOrdering] = React.useState(false)
   const share = () => showToast('Prescription link copied', 'success', prescription.id)
+  const bookFollowUp = () => {
+    const booking = useBooking.getState()
+    booking.selectDoctor(prescription.doctorId)
+    booking.setPatient(prescription.patient.id)
+    nav.navigate('doctor-profile')
+  }
   const download = () => (LIVE ? void downloadPrescription(prescription.id) : showToast('Prescription saved to Files', 'success', `${prescription.id}.pdf`))
   const downloading = useFileViewer((s) => Boolean(s.opening?.includes(encodeURIComponent(prescription.id ?? ''))))
   if (LIVE && !prescription.id && loading) {
@@ -134,7 +141,6 @@ export function PrescriptionScreen() {
               <P className="text-caption text-ink-500">
                 {prescription.patient.age} yrs · {prescription.patient.gender}
               </P>
-              <P className="mt-0.5 text-caption tabular-nums text-ink-400">{prescription.patient.id}</P>
             </Div>
             <Div className="px-5 py-3.5">
               <P className="text-[10px] font-bold uppercase tracking-[.08em] text-ink-400">Date issued</P>
@@ -144,8 +150,8 @@ export function PrescriptionScreen() {
             </Div>
           </Div>
 
-          {/* Vitals */}
-          <Block title="Vitals recorded">
+          {/* Vitals: hidden when the doctor recorded none */}
+          {Object.values(prescription.vitals).some((v) => v && v !== '—') && <Block title="Vitals recorded">
             <Div className=" grid-cols-4 gap-2">
               {[
                 ['BP', prescription.vitals.bp],
@@ -159,10 +165,10 @@ export function PrescriptionScreen() {
                 </Div>
               ))}
             </Div>
-          </Block>
+          </Block>}
 
           {/* Diagnosis */}
-          <Block title="Diagnosis">
+          {prescription.diagnosis.length > 0 && <Block title="Diagnosis">
             <Div className="gap-1.5">
               {prescription.diagnosis.map((x) => (
                 <Div key={x} className="flex-row gap-2.5">
@@ -171,7 +177,7 @@ export function PrescriptionScreen() {
                 </Div>
               ))}
             </Div>
-          </Block>
+          </Block>}
 
           {/* Rx */}
           <Block
@@ -214,13 +220,13 @@ export function PrescriptionScreen() {
           </Block>
 
           {/* Investigations */}
-          <Block title="Investigations advised">
+          {prescription.investigations.length > 0 && <Block title="Investigations advised">
             <Div className="flex-row flex-wrap gap-1.5">
               {prescription.investigations.map((x) => (
                 <MetaChip key={x}>{x}</MetaChip>
               ))}
             </Div>
-          </Block>
+          </Block>}
 
           {/* Follow-up */}
           <Block title="Follow-up" last>
@@ -228,6 +234,11 @@ export function PrescriptionScreen() {
               <Clock className="mt-[1px] h-[16px] w-[16px] shrink-0 text-brand-600" strokeWidth={2.2} />
               <P className="text-body-sm leading-[19px] text-brand-700">{prescription.followUp}</P>
             </Div>
+            {LIVE && prescription.followUpDate && !prescription.cancelled && (
+              <Button variant="secondary" className="mt-2.5" onClick={bookFollowUp}>
+                Book follow-up
+              </Button>
+            )}
           </Block>
 
           {/* Signature */}

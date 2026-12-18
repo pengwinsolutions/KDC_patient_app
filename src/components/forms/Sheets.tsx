@@ -5,6 +5,7 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import type { Address, FamilyMember } from '../../types'
 import { Btn, Div, Span } from '../primitives'
 import { Button } from '../ui/Button'
+import { Loader } from '../ui/Loader'
 import { Field, RadioRow } from '../ui/Inputs'
 import { SheetModal } from '../ui/Feedback'
 import { FormInput, ChoiceChips } from './Fields'
@@ -45,7 +46,8 @@ export function AddressFormSheet({ visible, address, onClose }: { visible: boole
     defaultValues: addressDefaults(address),
   })
   const [pin, setPin] = useState<Pin | null>(null)
-  const [locating, setLocating] = useState(false)
+  /** '' idle · 'gps' waiting for a fix · 'address' turning the fix into an address. */
+  const [locating, setLocating] = useState<'' | 'gps' | 'address'>('')
   // Shown in the location row: a toast would sit behind this sheet.
   const [locError, setLocError] = useState<LocationError | null>(null)
   /** Auto-fill (server has Google Maps): what the pin was filled from, or why it couldn't be. */
@@ -79,13 +81,14 @@ export function AddressFormSheet({ visible, address, onClose }: { visible: boole
     setPin(address?.lat != null && address?.lng != null ? { lat: address.lat, lng: address.lng } : null)
   }, [visible, address, reset])
   const locate = async () => {
-    setLocating(true)
+    setLocating('gps')
     setLocError(null)
     try {
       const here = await currentPin()
       setPin(here)
       setFilled('')
       if (autofill) {
+        setLocating('address')
         try {
           const a = await addressAt(here.lat, here.lng)
           fill('line', a.line, true)
@@ -100,7 +103,7 @@ export function AddressFormSheet({ visible, address, onClose }: { visible: boole
     } catch (e) {
       setLocError(e instanceof LocationError ? e : new LocationError('Couldn’t find your location. Try again.'))
     } finally {
-      setLocating(false)
+      setLocating('')
     }
   }
 
@@ -156,11 +159,26 @@ export function AddressFormSheet({ visible, address, onClose }: { visible: boole
           <FormInput control={control} name="pincode" label="PIN code" required inputMode="numeric" maxLength={6} placeholder="500034" />
         </Div>
         <FormInput control={control} name="phone" mobile label="Mobile" required inputMode="numeric" placeholder="98490 42187" />
-        <Btn onPress={() => void locate()} disabled={locating} className="tap flex-row items-center gap-3 rounded-card bg-brand-50 p-3.5 text-left">
-          <MapPin className="h-[18px] w-[18px] text-brand-600" strokeWidth={2.1} />
+        <Btn
+          onPress={() => void locate()}
+          disabled={!!locating}
+          accessibilityState={{ busy: !!locating }}
+          className={`tap flex-row items-center gap-3 rounded-card border p-3.5 text-left ${locating ? 'border-brand-300 bg-brand-50' : 'border-transparent bg-brand-50'}`}
+        >
+          <Div className={`h-10 w-10 items-center justify-center rounded-full bg-white ${locating ? 'border border-brand-200' : ''}`}>
+            {locating ? <Loader size="sm" /> : <MapPin className="h-[18px] w-[18px] text-brand-600" strokeWidth={2.1} />}
+          </Div>
           <Div className="min-w-0 flex-1">
-            <Span className="text-body-sm font-bold text-brand-700">{locating ? 'Finding your location…' : pin ? 'Location pinned' : 'Use my current location'}</Span>
-            <Span className={`text-[11.5px] ${locError ? 'text-critical-600' : 'text-ink-500'}`}>{locError?.message ?? (filled || (pin ? 'Tap to pin again if you’re not at this address now.' : 'Stand at this address: your medicines come from the pharmacy nearest you.'))}</Span>
+            <Span className="text-body-sm font-bold text-brand-700">
+              {locating === 'gps' ? 'Finding your location…' : locating === 'address' ? 'Filling in your address…' : pin ? 'Location pinned' : 'Use my current location'}
+            </Span>
+            <Span className={`text-[11.5px] ${locError && !locating ? 'text-critical-600' : 'text-ink-500'}`}>
+              {locating === 'gps'
+                ? 'Getting an accurate GPS fix. Stay on this screen.'
+                : locating === 'address'
+                  ? 'Looking up your street, area, city and PIN code.'
+                  : locError?.message ?? (filled || (pin ? 'Tap to pin again if you’re not at this address now.' : 'Stand at this address: your medicines come from the pharmacy nearest you.'))}
+            </Span>
           </Div>
         </Btn>
         {locError?.fix && (

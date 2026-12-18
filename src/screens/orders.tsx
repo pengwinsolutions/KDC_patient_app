@@ -13,7 +13,7 @@ import '../services/live/sync-commerce'
 import { useOrders } from '../store/orders'
 import { getLab, getMedicine, getTest } from '../store/catalog'
 import { useNow } from '../hooks/useNow'
-import { diagnosticRow, orderTestTitle, paiseRupees, pharmacyRow, RETURN_STATUS_LABEL, RETURN_STATUS_TONE, type OrderRow } from '../domain/orderTracking'
+import { diagnosticRow, orderTestTitle, paiseRupees, pharmacyRow, RETURN_STATUS_TONE, returnStatusLabel, type OrderRow } from '../domain/orderTracking'
 import { loadMyReturns, useAfterSales } from '../services/live/returns'
 import { LIVE } from '../services/config'
 import { useFeature } from '../store/appConfig'
@@ -132,7 +132,7 @@ export function OrdersScreen() {
                         {money ? ` · ${money}` : ''}
                       </P>
                     </Div>
-                    <StatusBadge tone={RETURN_STATUS_TONE[r.status]}>{RETURN_STATUS_LABEL[r.status]}</StatusBadge>
+                    <StatusBadge tone={RETURN_STATUS_TONE[r.status]}>{returnStatusLabel(r)}</StatusBadge>
                     <ChevronRight className="h-[16px] w-[16px] shrink-0 text-ink-300" />
                   </Btn>
                 )
@@ -180,7 +180,7 @@ export function OrdersScreen() {
                 </Div>
                 <Span className="min-h-[10px] flex-1" />
                 <P className="text-body-lg font-bold leading-[20px] text-white">Order medicines</P>
-                <P className="mt-0.5 text-caption leading-[16px] text-white/80">Delivered to your door</P>
+                <P className="mt-0.5 text-caption leading-[16px] text-white/80">From trusted pharmacies</P>
               </Btn>
             )}
             {diagnosticsOn && (

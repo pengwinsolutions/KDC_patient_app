@@ -43,7 +43,7 @@ jest.doMock('../../src/services/live/http', () => {
 jest.doMock('../../src/services/live/sync', () => ({ ...jest.requireActual('../../src/services/live/sync'), syncOne: jest.fn(async () => undefined) }))
 
 const { ServiceError } = require('../../src/services/errors') as typeof import('../../src/services/errors')
-const { OrderTrackingScreen, CartScreen, CheckoutScreen, MedicineDetailScreen, MedicineSearchScreen } = require('../../src/screens/pharmacy') as typeof import('../../src/screens/pharmacy')
+const { OrderTrackingScreen, CartScreen, CheckoutScreen, MedicineDetailScreen, MedicineSearchScreen, UploadScreen } = require('../../src/screens/pharmacy') as typeof import('../../src/screens/pharmacy')
 const { OrdersScreen } = require('../../src/screens/orders') as typeof import('../../src/screens/orders')
 const { useOrders } = require('../../src/store/orders') as typeof import('../../src/store/orders')
 const { useCart } = require('../../src/store/cart') as typeof import('../../src/store/cart')
@@ -165,6 +165,17 @@ describe('order tracking (live)', () => {
     expect(text).not.toContain('Step 5 of 5')
   })
 
+  it('store pickup: ready at the store, never "on its way" or "delivery"', async () => {
+    const store = { name: 'Apollo Pharmacy', address: 'Road 36', phone: null, lat: null, lng: null }
+    const { text } = await track(apiOrder({ status: 'out_for_delivery', stage: 'Ready for pickup', fulfilment: 'pickup', store, paymentMethod: 'cod', paymentStatus: 'pending', rxVerified: true, deliveryOtp: '4821', bill: { subtotal: 300, memberSaving: 30, deliveryFee: 0, total: 270 } }))
+    expect(text).toContain('Placed Rx verified Packed Ready Collected')
+    expect(text).toContain('Step 4 of 5 · Ready')
+    expect(text).toContain('Pay at the store')
+    expect(text).toContain('To pay at the store')
+    expect(text).toContain('Pickup details')
+    expect(text).not.toMatch(/on its way|on the way|delivery|delivered/i)
+  })
+
   it('delivered: green, the invoice, no code', async () => {
     const { text } = await track(apiOrder({ status: 'delivered', stage: 'Delivered', rxVerified: true, deliveredAt: '2026-11-26T05:00:00.000Z' }))
     expect(text).toContain('Delivered')
@@ -185,6 +196,27 @@ describe('order tracking (live)', () => {
     expect(textOf(r.root)).toContain('We couldn’t find this order')
     await press(r.root, 'Go to my orders')
     expect(nav.navigate).toHaveBeenCalledWith('orders-home', { tab: 'orders' })
+  })
+})
+
+describe('uploading a prescription with an empty cart (live)', () => {
+  const { useUploads } = require('../../src/store/uploads') as typeof import('../../src/store/uploads')
+  afterEach(() => useUploads.setState({ items: [] }))
+
+  it('attaches it and goes on to the medicines, not back to the empty cart', async () => {
+    useUploads.setState({ items: [{ id: 'up1', name: 'rx.jpg', size: '1 MB', progress: 100, status: 'done' }] as never })
+    const r = await render(<UploadScreen />)
+    await press(r.root, 'Continue')
+    expect(useCart.getState().prescription).toMatchObject({ source: 'upload', uploadId: 'up1' })
+    expect(nav.navigate).toHaveBeenCalledWith('medicine-search', { params: { q: '' } })
+    expect(nav.navigate).not.toHaveBeenCalledWith('cart')
+  })
+
+  it('with nothing uploaded, asks for a prescription', async () => {
+    const r = await render(<UploadScreen />)
+    await press(r.root, 'Continue')
+    expect(showToast).toHaveBeenCalledWith('Add a prescription to continue', 'caution')
+    expect(nav.navigate).not.toHaveBeenCalled()
   })
 })
 

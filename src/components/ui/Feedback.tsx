@@ -79,7 +79,7 @@ export function StateBlock({
         {icon}
       </Div>
       <P className={`mt-5 text-ink-900 ${compact ? 'text-title-sm' : 'text-title-md'}`}>{title}</P>
-      {body && <P className="mt-2 max-w-[290px] text-body leading-[22px] text-ink-500">{body}</P>}
+      {body && <P className="mt-2 w-full max-w-[290px] text-body leading-[22px] text-ink-500">{body}</P>}
       {(primary || secondary) && (
         <Div className="mt-7 w-full gap-2.5">
           {primary}

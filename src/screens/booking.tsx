@@ -178,6 +178,26 @@ export function ConsultTypeScreen() {
   const mode = useBooking((s) => s.mode)
   const setMode = useBooking((s) => s.setMode)
   const features = useAppConfig((s) => s.features)
+  const offered = consultationModes.filter((m) => (!LIVE || (d.modes ?? []).includes(m.id)) && modeOn(m.id, features))
+  // Live: the type kept from an earlier booking may not be one this doctor offers.
+  const fallback = LIVE && !offered.some((m) => m.id === mode) ? offered[0]?.id : undefined
+  React.useEffect(() => {
+    if (fallback) setMode(fallback)
+  }, [fallback, setMode])
+  // Video or clinic was already picked on Home: go straight on, unless this doctor doesn't offer it.
+  const preset = useBooking((s) => s.presetMode) ?? null
+  const presetOffered = Boolean(preset && offered.some((m) => m.id === preset))
+  const [presetMissing] = React.useState(() => (preset && !presetOffered ? preset : null))
+  React.useEffect(() => {
+    if (!preset) return
+    useBooking.getState().clearPresetMode()
+    if (presetOffered) {
+      setMode(preset)
+      nav.navigate(nextStepFor(preset), { replace: true })
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+  if (preset && presetOffered) return <Screen background="bg-canvas" padBottom={false}><Div /></Screen>
   return (
     <Screen background="bg-canvas" padBottom={false}>
       <ScreenHeader title="Book consultation" border={false} />
@@ -187,9 +207,14 @@ export function ConsultTypeScreen() {
       <Div className="flex-1 px-5 pb-[120px] pt-5">
         <P className="text-title-md text-ink-900">How would you like to consult?</P>
         <P className="mt-1 text-body text-ink-500">You can change this later, before you pay.</P>
+        {presetMissing ? (
+          <Div className="mt-3">
+            <Banner tone="caution" icon={<Info className="h-[16px] w-[16px]" strokeWidth={2.2} />} title={`${d.name} doesn’t offer ${presetMissing === 'clinic' ? 'clinic visits' : `${presetMissing} consultations`}`} body="Choose one of the types below." />
+          </Div>
+        ) : null}
 
         <Div className="mt-4 gap-3">
-          {consultationModes.filter((m) => (!LIVE || (d.modes ?? []).includes(m.id)) && modeOn(m.id, features)).map((m) => {
+          {offered.map((m) => {
             const Icon = MODE_ICON[m.id]
             const selected = m.id === mode
             return (
@@ -224,9 +249,12 @@ export function ConsultTypeScreen() {
 
                 <Div className="mt-3.5 flex-row items-center justify-between border-t border-ink-100 pt-3.5">
                   <Div className="flex-row items-center gap-2">
-                    <MetaChip>
-                      <Clock className="h-[11px] w-[11px]" /> {consultMinutes(m.id)} min
-                    </MetaChip>
+                    {/* Live: each doctor sets their own length; the summary shows it. */}
+                    {!LIVE && (
+                      <MetaChip>
+                        <Clock className="h-[11px] w-[11px]" /> {consultMinutes(m.id)} min
+                      </MetaChip>
+                    )}
                     {m.id === 'clinic' && <MetaChip>Physical exam</MetaChip>}
                   </Div>
                   <Div className="flex-row items-baseline gap-1.5">
@@ -250,7 +278,7 @@ export function ConsultTypeScreen() {
       </Div>
 
       <StickyBar>
-        <Button onClick={() => nav.navigate(nextStepFor(mode))}>Continue</Button>
+        <Button disabled={LIVE && !offered.length} onClick={() => nav.navigate(nextStepFor(fallback ?? mode))}>Continue</Button>
       </StickyBar>
     </Screen>
   )
@@ -259,7 +287,7 @@ export function ConsultTypeScreen() {
 /* ================================================ 14 — Date selection ===== */
 
 const modeSummary = (mode: ConsultMode, fee: number) =>
-  `${MODE[mode].verb} · ${consultMinutes(mode)} min · ${rupee(fee)}`
+  [MODE[mode].verb, LIVE ? null : `${consultMinutes(mode)} min`, rupee(fee)].filter(Boolean).join(' · ')
 
 export function DateScreen() {
   const nav = useNav()
@@ -448,7 +476,7 @@ export function SlotScreen() {
         <Div className="mb-3 flex-row items-center gap-2">
           <Clock className="h-[15px] w-[15px] text-brand-600" strokeWidth={2.3} />
           <Span className="text-body-sm font-bold text-ink-900">
-            {formatShort(booking.date)} · {booking.time ?? 'Select a time'}
+            {formatShort(booking.date)} · {canContinue ? booking.time : 'Select a time'}
           </Span>
           <Span className="ml-auto text-body-sm font-bold text-ink-900">{rupee(d.fees[booking.mode])}</Span>
         </Div>
@@ -548,7 +576,7 @@ export function ClinicScreen() {
       <Div className="flex-1 px-5 pb-[120px] pt-4">
         <Div className="mb-4 flex-row items-center gap-2 rounded-tile bg-ink-900 px-3.5 py-2.5">
           <Building2 className="h-[15px] w-[15px] shrink-0 text-white" strokeWidth={2.2} />
-          <P className="text-body-sm font-semibold text-white">In-person consultation · {consultMinutes('clinic')} min · {rupee(d.fees.clinic)}</P>
+          <P className="text-body-sm font-semibold text-white">{LIVE ? 'In-person consultation' : `In-person consultation · ${consultMinutes('clinic')} min`} · {rupee(d.fees.clinic)}</P>
         </Div>
 
         {LIVE && (
@@ -628,6 +656,9 @@ export function SummaryScreen() {
   const pricing = usePricing()
   const [pickingPatient, setPickingPatient] = React.useState(false)
   const listFee = d.fees[booking.mode]
+  // Live: this doctor's own slot length (already loaded by the slot screen); no row until it's known.
+  const liveMinutes = useSlots(d.id, booking.mode, booking.date).data?.[0]?.minutes
+  const minutes = LIVE ? liveMinutes : consultMinutes(booking.mode)
   /* Live: the server prices the booking (a free follow-up, the KDC+ Plus rate, the platform fee),
      so what is shown here is what will be charged. The local estimate covers loading and demo. */
   const priceQuery = useConsultPriceQuery(d.id, booking.patientId, booking.mode, booking.date, booking.time)
@@ -687,7 +718,7 @@ export function SummaryScreen() {
               label="Date & time"
               value={`${formatShortYear(booking.date)} · ${booking.time ?? ''}`}
             />
-            <SummaryRow icon={<Clock className="h-[15px] w-[15px]" />} label="Duration" value={`${consultMinutes(booking.mode)} minutes`} />
+            {minutes ? <SummaryRow icon={<Clock className="h-[15px] w-[15px]" />} label="Duration" value={`${minutes} minutes`} /> : null}
             {booking.mode === 'clinic' && (
               <SummaryRow icon={<MapPin className="h-[15px] w-[15px]" />} label="Clinic" value={LIVE ? d.hospital || d.clinicAddress || '' : getClinic(booking.clinicId).name} />
             )}
@@ -897,6 +928,8 @@ export function PaymentScreen() {
   const freeFollowUp = Boolean(server?.isFollowUp && server.free)
   /* Live: a free booking (a free follow-up, or a KDC+ Plus member's consultation) is confirmed without a payment. */
   const freeBooking = !diagnostics && Boolean(server?.free)
+  // Live: nothing to pay with (online payments off, and no cash at collection): Pay stays off, as the server would refuse it.
+  const payBlocked = LIVE_PAYMENT && !freeBooking && !onlineOn && !atCollection
   const window = draft.time ? collectionWindow(draft.time) : null
   const collection = draft.method === 'Home Collection' ? 'Home collection' : 'Lab visit'
   const what = diagnostics ? `${test.short} · ${lab.name}` : `${d.name} · ${MODE[booking.mode].verb}`
@@ -1006,7 +1039,7 @@ export function PaymentScreen() {
           <Div>
             <SectionHeader title="Pay using" className="!px-0 pb-2.5" />
             <Div className="gap-2">
-              {(diagnostics && cashOn ? (onlineOn ? [PAY_ONLINE, PAY_AT_COLLECTION] : [PAY_AT_COLLECTION]) : [PAY_ONLINE]).map((p) => (
+              {(diagnostics && cashOn ? (onlineOn ? [PAY_ONLINE, PAY_AT_COLLECTION] : [PAY_AT_COLLECTION]) : onlineOn ? [PAY_ONLINE] : []).map((p) => (
                 <PaymentMethodRow
                   key={p.id}
                   pm={p}
@@ -1015,9 +1048,13 @@ export function PaymentScreen() {
                 />
               ))}
             </Div>
-            <P className="mt-2 text-caption text-ink-400">
-              The amount is confirmed by KDC+ when you pay{diagnostics ? '' : ', and the slot is held for you while you do'}.
-            </P>
+            {payBlocked ? (
+              <P className="mt-2 text-caption text-critical-700">Online payments aren’t available right now. Please try again later.</P>
+            ) : (
+              <P className="mt-2 text-caption text-ink-400">
+                The amount is confirmed by KDC+ when you pay{diagnostics ? '' : ', and the slot is held for you while you do'}.
+              </P>
+            )}
           </Div>
         )}
 
@@ -1122,7 +1159,7 @@ export function PaymentScreen() {
             <P className="text-center text-body-sm text-critical-700">We couldn’t confirm the price. <Span className="font-bold">Try again</Span></P>
           </Btn>
         )}
-        <Button disabled={priceUnknown || priceFailed} loading={priceUnknown && !priceFailed} onClick={pay} icon={<Lock className="h-[16px] w-[16px]" strokeWidth={2.4} />}>
+        <Button disabled={priceUnknown || priceFailed || payBlocked} loading={priceUnknown && !priceFailed} onClick={pay} icon={<Lock className="h-[16px] w-[16px]" strokeWidth={2.4} />}>
           {freeFollowUp ? 'Confirm free follow-up' : freeBooking ? 'Confirm free consultation' : LIVE_PAYMENT && atCollection ? 'Confirm booking' : `Pay ${rupee(total)}`}
         </Button>
       </StickyBar>
@@ -1144,6 +1181,7 @@ export function SuccessScreen() {
   const year = lastBooked?.date.split(' ').pop() ?? String(booking.date.year)
   const dateLabel = lastBooked ? lastBooked.date.replace(/ \d{4}$/, '') : formatShort(booking.date)
   const time = lastBooked?.time ?? booking.time
+  const minutes = LIVE ? lastBooked?.durationMin : consultMinutes(mode)
   const bookingId = lastBooked?.bookingId ?? (LIVE ? useAppointments.getState().lastBookedId ?? '' : 'KDC2410A4821')
   // The appointment the queued reports go to, and who it's for (as the summary keyed them).
   const apptCode = lastBooked?.id ?? (LIVE ? useAppointments.getState().lastBookedId ?? '' : '')
@@ -1194,7 +1232,7 @@ export function SuccessScreen() {
             <Div className="p-4">
               <P className="text-caption text-ink-400">Time</P>
               <P className="mt-1 text-title-sm text-ink-900">{time}</P>
-              <P className="text-caption text-ink-400">{consultMinutes(mode)} min · {MODE[mode].label}</P>
+              <P className="text-caption text-ink-400">{minutes ? `${minutes} min · ` : ''}{MODE[mode].label}</P>
             </Div>
           </Div>
 

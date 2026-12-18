@@ -28,7 +28,7 @@ import { addPendingReport, clearPendingReports, removePendingReport, usePendingR
 const KINDS: { id: DocumentRow['kind']; label: string }[] = [
   { id: 'report', label: 'Test report' },
   { id: 'prescription', label: 'Old prescription' },
-  { id: 'other', label: 'Other' },
+  { id: 'other', label: 'Medical bill or other' },
 ]
 const kindLabel = (k: DocumentRow['kind']) => KINDS.find((x) => x.id === k)?.label ?? 'Other'
 const MAX_REPORTS = 10
@@ -426,10 +426,10 @@ export function PendingReportsCard({ bookingFor, memberId, doctorName }: { booki
         </Span>
         <Div className="min-w-0 flex-1">
           <P className="text-title-sm text-ink-900">
-            Reports for the doctor <Span className="text-body-sm font-normal text-ink-400">(optional)</Span>
+            Reports, prescriptions or bills <Span className="text-body-sm font-normal text-ink-400">(optional)</Span>
           </P>
           <P className="mt-0.5 text-body-sm leading-[19px] text-ink-500">
-            Add recent test results, scans or old prescriptions. They’re shared with {doctorName} once your booking is confirmed.
+            Add recent test results, scans, old prescriptions or medical bills. They’re shared with {doctorName} once your booking is confirmed.
           </P>
         </Div>
       </Div>

@@ -124,6 +124,17 @@ describe('unpaid appointment holds', () => {
     expect(list.map((a) => a.id)).toEqual(['H1'])
     expect(list[0]).toMatchObject({ paymentRequired: true })
   })
+  it('a hold the server cancelled unpaid is left out; a missed visit and the booked length are kept', async () => {
+    get.mockImplementation(async (path: string) =>
+      path.includes('scope=cancelled')
+        ? { rows: [view({ code: 'H3', status: 'cancelled', paymentStatus: 'unpaid' }), view({ code: 'C1', status: 'cancelled', paymentStatus: 'refunded' }), view({ code: 'N1', status: 'no_show', durationMin: 20 })] }
+        : { rows: [] },
+    )
+    const list = await listAppointments()
+    expect(list.map((a) => a.id)).toEqual(['C1', 'N1'])
+    expect(list[0].missed).toBeUndefined()
+    expect(list[1]).toMatchObject({ status: 'cancelled', missed: true, durationMin: 20 })
+  })
   it('the patient’s own hold on a slot is found to reuse after a lost reply', async () => {
     get.mockResolvedValue({ rows: [view({ code: 'H1', status: 'pending_payment', paymentRequired: true, holdExpiresAt: new Date(Date.now() + 60_000).toISOString() })] })
     expect((await findOwnHold('KDC-DR-1', { year: 2030, month: 0, day: 10 }, '10:30 AM'))?.code).toBe('H1')

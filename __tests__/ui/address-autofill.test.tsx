@@ -12,7 +12,7 @@ jest.mock('../../src/navigation/navigation', () => ({
   MAIN: 'main',
   resetAction: jest.fn(),
 }))
-jest.mock('@react-navigation/native', () => ({ useNavigation: () => ({ setOptions: jest.fn() }) }))
+jest.mock('@react-navigation/native', () => ({ useNavigation: () => ({ setOptions: jest.fn() }), useIsFocused: () => true }))
 jest.mock('../../src/services/live/geo', () => ({
   addressAt: jest.fn(async () => ({ line: '8-2-293, Road No. 12', area: 'Banjara Hills', city: 'Hyderabad', state: 'Telangana', pincode: '500034', lat: 17.4156, lng: 78.4347, formatted: 'Road No. 12, Banjara Hills, Hyderabad 500034' })),
   addressOfPincode: jest.fn(async () => ({ line: '', area: '', city: 'Hyderabad', state: 'Telangana', pincode: '500084', lat: 0, lng: 0, formatted: '', areas: ['Kondapur'] })),

@@ -5,10 +5,11 @@ import { atToDay, atToTime } from './map'
 
 interface NotificationRow {
   id: number
+  event?: string
   category: string
   title: string
   body: string
-  data: { type?: string; code?: string | null } | null
+  data: { type?: string; code?: string | null; order?: string | null } | null
   unread: boolean
   createdAt: string
   group: NotificationItem['group']
@@ -30,9 +31,15 @@ const ACTIONS: Record<string, string> = {
   waiting_room: 'Join now',
 }
 
+/** The code a notification opens. Older medicine-return notices carry the return's code there, and the order's in `order`. */
+export const targetCode = (event: unknown, data: { code?: unknown; order?: unknown } | null | undefined): string | null => {
+  const code = event === 'order.return_updated' && data?.order ? data.order : data?.code
+  return typeof code === 'string' && code ? code : null
+}
+
 export function toNotification(n: NotificationRow): NotificationItem {
   const type = n.data?.type
-  const code = n.data?.code ?? null
+  const code = targetCode(n.event, n.data)
   return {
     id: String(n.id),
     group: n.group,

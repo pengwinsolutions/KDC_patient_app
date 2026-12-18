@@ -120,6 +120,7 @@ export function findPrescribed(p: PrescribedName, list: Medicine[]): Medicine | 
 /**
  * A KDC+ prescription only covers what it lists (the same matching as the reorder, against the
  * prescription attached to the cart when it carries its items); an upload is verified whole.
+ * An item the doctor picked from the catalogue covers only that medicine, as the server checks it.
  */
 export function rxCoverage(
   lines: CartLine[],
@@ -135,7 +136,7 @@ export function rxCoverage(
   const listed = prescription?.source === 'kdc' ? prescription.items ?? prescribed : []
   const missing =
     prescription?.source === 'kdc'
-      ? rxInCart.filter((m) => !listed.some((p) => p.medicineCode === m.id || prescribedMatch(p, m) > 0))
+      ? rxInCart.filter((m) => !listed.some((p) => (p.medicineCode ? p.medicineCode === m.id : prescribedMatch(p, m) > 0)))
       : rxInCart
   return { required: true, covered: missing.length === 0, missing }
 }

@@ -146,10 +146,22 @@ function MainTabs() {
 
 export const navigationRef = createNavigationContainerRef();
 
-/** Development only: `kdcpatient://s/<screen-id>` opens a screen for QA captures. */
+/**
+ * Development: `kdcpatient://s/<screen-id>` opens any screen for QA captures.
+ * Release: `kdcpatient://<tab-screen>` (home, appointments…) opens a tab root only, the same way a
+ * tapped push does: it waits until the patient is signed in, so it never skips sign-in.
+ */
 function useDevDeepLink() {
   useEffect(() => {
-    if (!__DEV__) return;
+    if (!__DEV__) {
+      const openRelease = (url?: string | null) => {
+        const id = url?.match(/^kdcpatient:\/\/([\w-]+)\/?$/)?.[1];
+        if (id && routes.tabRoots.has(ALIASES[id] ?? id)) openPush(id, {});
+      };
+      void Linking.getInitialURL().then(openRelease).catch(() => undefined);
+      const sub = Linking.addEventListener('url', (e) => openRelease(e.url));
+      return () => sub.remove();
+    }
     const open = (url: string | null) => {
       const id = url?.match(/:\/\/s\/([\w-]+)/)?.[1];
       if (id && navigationRef.isReady()) {

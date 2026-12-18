@@ -2,6 +2,8 @@ import { useMemo } from 'react'
 import type { BenefitArea } from '../types'
 import { buildBill, memberPrice, memberSaving, rateFor } from '../domain/pricing'
 import { useMembership } from '../store/membership'
+import { LIVE } from '../services/config'
+import { memberPerks } from '../services/live/doctors'
 
 /** Member-rate arithmetic bound to the live membership, so prices re-render with it. */
 export function usePricing() {
@@ -10,7 +12,9 @@ export function usePricing() {
   const rates = useMembership((s) => s.rates)
   return useMemo(() => {
     const membership = { status, planId, rates }
-    const rate = (area: BenefitArea) => rateFor(membership, area)
+    // Live: a member whose consultations are free (admin setting) pays nothing for one.
+    const rate = (area: BenefitArea) =>
+      LIVE && status === 'active' && area === 'consultations' && memberPerks.freeConsultations ? 100 : rateFor(membership, area)
     return {
       active: status === 'active',
       rateFor: rate,

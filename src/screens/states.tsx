@@ -249,10 +249,10 @@ export function ApiErrorBody({ onRetry, error }: { onRetry: () => void; error?: 
 }
 
 /** The no-results block, for use inside a search list. */
-export function NoResultsBody({ body }: { body: string }) {
+export function NoResultsBody({ body, title = 'No matches found' }: { body: string; title?: string }) {
   return (
     <Div className="pt-6">
-      <StateBlock icon={<SearchX className="h-[31px] w-[31px]" strokeWidth={1.8} />} title="No matches found" body={body} />
+      <StateBlock icon={<SearchX className="h-[31px] w-[31px]" strokeWidth={1.8} />} title={title} body={body} />
     </Div>
   )
 }
@@ -795,9 +795,10 @@ export function ReportPendingScreen() {
             report && (
               <Card elevation="tile">
                 <P className="text-title-sm text-ink-900">{report.name}</P>
-                {(report.lab || report.collected) && (
+                {(report.person || report.lab || report.collected) && (
                   <>
                     <Divider className="my-3" />
+                    {report.person ? <KeyValue label="Report for" value={report.person} /> : null}
                     {report.lab ? <KeyValue label="Lab" value={report.lab} /> : null}
                     {report.collected ? <KeyValue label="Sample collected" value={report.collected} /> : null}
                   </>

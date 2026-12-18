@@ -18,6 +18,7 @@ import {
   SignalHigh,
   Maximize2,
   Pill,
+  CalendarClock,
 } from '../components/primitives/icons'
 import { Screen, DEVICE } from '../components/ui/Screen'
 import { ScreenHeader } from '../components/ui/Nav'
@@ -42,7 +43,7 @@ import { Banner } from '../components/ui/Feedback'
 import { useElapsed } from '../hooks/useElapsed'
 import { formatDuration, formatTimer } from '../domain/schedule'
 import { plural } from '../domain/plural'
-import { consultOutcome, isClosed, sessionChip } from '../domain/consultOutcome'
+import { consultOutcome, isClosed, movedWhileWaiting, sessionChip } from '../domain/consultOutcome'
 import { careRules } from '../services/live/doctors'
 
 /** The appointment being attended, if the patient arrived from one. */
@@ -85,6 +86,8 @@ function LiveWaitingRoom() {
   const [joinFailed, setJoinFailed] = React.useState(false)
   const [attempt, setAttempt] = React.useState(0)
   const [media, setMedia] = React.useState<MediaCredentials | null>(null)
+  /** The start time of the room the patient joined. */
+  const [joinedFor, setJoinedFor] = React.useState<string | null>(null)
   const selfName = useProfile((p) => p.profile.name)
   const selectDoctor = useBooking((st) => st.selectDoctor)
   React.useEffect(() => {
@@ -96,8 +99,10 @@ function LiveWaitingRoom() {
     joinSession(appointmentId).then(
       (r) => {
         useCall.getState().enterCall()
+        setJoinedFor(r.session.scheduledAt)
         const media = callableMedia(r.media)
-        setMedia(media)
+        // Two joins can answer together (here and when the doctor is live): keep the first call.
+        setMedia((cur) => cur ?? media)
         setNotice(r.media && !media ? 'Video calls aren’t available in this version of the app yet. Keep this screen open: it shows when the doctor starts and ends your consultation.' : r.mediaUnavailableReason)
       },
       (e) => {
@@ -105,12 +110,16 @@ function LiveWaitingRoom() {
         setNotice(errorMessage(e, 'We could not open the waiting room. Please try again.'))
       },
     )
+  }, [appointmentId, attempt])
+  // Apart from joining, so a rejoin (a new attempt) doesn't tell the server the patient left.
+  React.useEffect(() => {
+    if (!appointmentId) return
     return () => {
       void leaveSession(appointmentId).catch(() => undefined)
       // Back on Home / the appointment straight away with the call's current state (Rejoin while it runs).
       void useAppointments.getState().complete(appointmentId).catch(() => undefined)
     }
-  }, [appointmentId, attempt])
+  }, [appointmentId])
   const s = session.data
   /* No call yet (calls weren't available when the patient joined, or the token ran out): ask again
      every 15 s and whenever the doctor starts, so the call connects by itself once it's possible. */
@@ -138,7 +147,7 @@ function LiveWaitingRoom() {
         .then((r) => {
           const m = callableMedia(r.media)
           if (m) {
-            setMedia(m)
+            setMedia((cur) => cur ?? m)
             setNotice(null)
           }
         })
@@ -146,14 +155,39 @@ function LiveWaitingRoom() {
     }
   }, [appointmentId, media, s?.state, s?.doctorJoined])
   const closed = isClosed(s)
+  // The doctor (or KDC+) gave it a new time: this room is over, so show the appointment with that time.
+  const moved = movedWhileWaiting(s, joinedFor)
+  React.useEffect(() => {
+    if (!moved || !appointmentId) return
+    showToast('Your consultation was rescheduled', 'info', 'See the new time below.')
+    nav.navigate('appointment-detail', { params: { id: appointmentId }, replace: true })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [moved, appointmentId])
+  // KDC+ gave it to another doctor while waiting: stay in the room and show who is coming.
+  const swapped = Boolean(s?.doctorCode && appointment?.doctorId && s.doctorCode !== appointment.doctorId)
+  React.useEffect(() => {
+    if (!swapped || !appointmentId) return
+    useAppointments
+      .getState()
+      .complete(appointmentId)
+      .then(() => showToast('Your doctor has changed', 'info', 'Another doctor will see you. You pay nothing extra.'))
+      .catch(() => undefined)
+  }, [swapped, appointmentId])
   const ended = !closed && (s?.state === 'ended' || s?.appointmentStatus === 'completed')
-  const outcome = consultOutcome(s, d.name, careRules.doctorLateRefundMinutes)
+  // The refund clock starts after the delay the doctor announced.
+  const refundAfter = (appointment?.lateMinutes ?? 0) + careRules.doctorLateRefundMinutes
+  const outcome = consultOutcome(s, d.name, refundAfter)
   const chip = sessionChip(s)
   // Over without a consultation: the bookings list shows it as cancelled too.
   React.useEffect(() => {
     // Ended (or cancelled): reload it, so Appointments moves it from Upcoming to Completed at once.
     if ((closed || ended) && appointmentId) void useAppointments.getState().complete(appointmentId).catch(() => undefined)
   }, [closed, ended, appointmentId])
+  // The doctor may have announced a delay since the list loaded: the refund time shown depends on it.
+  const doctorLate = Boolean(s?.doctorLate)
+  React.useEffect(() => {
+    if (doctorLate && appointmentId) void useAppointments.getState().complete(appointmentId).catch(() => undefined)
+  }, [doctorLate, appointmentId])
   const status = !s
     ? 'Connecting…'
     : closed
@@ -176,6 +210,14 @@ function LiveWaitingRoom() {
     selectDoctor(appointment.doctorId)
     nav.navigate('doctor-profile')
   }
+  // Replaces the room, so the camera and microphone stop while the patient picks a time.
+  const reschedule =
+    s?.doctorLate && appointment
+      ? () => {
+          useBooking.getState().startReschedule(appointment.id, appointment.doctorId, appointment.mode)
+          nav.navigate('select-date', { replace: true })
+        }
+      : undefined
   if (!closed && media && appointmentId && s && (s.mode === 'video' || s.mode === 'audio')) {
     return (
       <LiveCall
@@ -186,6 +228,11 @@ function LiveWaitingRoom() {
         selfName={selfName}
         startedAt={s.startedAt ? Date.parse(s.startedAt) : null}
         ended={ended}
+        onReschedule={reschedule}
+        onRejoin={() => {
+          setMedia(null)
+          setAttempt((n) => n + 1)
+        }}
         onLeave={nav.back}
         onFinished={() => void finish()}
       />
@@ -215,6 +262,14 @@ function LiveWaitingRoom() {
 
         {outcome && (
           <Banner tone="critical" icon={<ShieldCheck className="h-[16px] w-[16px]" strokeWidth={2.2} />} title={outcome.title} body={outcome.body} />
+        )}
+        {reschedule && (
+          <Banner
+            tone="caution"
+            icon={<CalendarClock className="h-[16px] w-[16px]" strokeWidth={2.2} />}
+            title={`${d.name} hasn’t joined yet`}
+            body={`Choose another time for free, or keep waiting: if the doctor doesn’t join within ${refundAfter} minutes of the start, you’re refunded automatically.`}
+          />
         )}
         {!closed && !ended && notice && (
           <Banner tone="caution" icon={<ShieldCheck className="h-[16px] w-[16px]" strokeWidth={2.2} />} title="About this consultation" body={notice} />
@@ -249,9 +304,12 @@ function LiveWaitingRoom() {
             </Button>
           </Div>
         ) : (
-          <Button variant="tertiary" onClick={nav.back}>
-            Leave waiting room
-          </Button>
+          <Div className="gap-2.5">
+            {reschedule && <Button onClick={reschedule}>Reschedule for free</Button>}
+            <Button variant="tertiary" onClick={nav.back}>
+              Leave waiting room
+            </Button>
+          </Div>
         )}
       </StickyBar>
     </Screen>

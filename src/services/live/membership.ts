@@ -81,6 +81,9 @@ export function toRecord(m: MembershipView): MembershipRecord & { rates: Rates |
     ledger: entries,
     rates: status === 'active' ? (m.rates ?? null) : null,
     code: m.code ?? null,
+    paidTotal: m.total != null ? num(m.total) : undefined,
+    planName: m.plan?.name,
+    planMonths: m.plan?.months,
   }
 }
 

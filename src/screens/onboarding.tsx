@@ -33,7 +33,8 @@ import { InvalidOtpError } from '../services/auth'
 import { LIVE } from '../services/config'
 import { useAppConfig } from '../store/appConfig'
 import { errorMessage, ServiceError } from '../services/errors'
-import { NO_INTERNET, restoreFailureMessage, restoreSession } from '../services/live/http'
+import { restoreFailureMessage, restoreSession } from '../services/live/http'
+import { OFFLINE_BODY, OFFLINE_TITLE, OfflineState } from '../components/ui/Offline'
 import { deviceOffline, onReconnect } from '../store/connectivity'
 import { loadMe, saveProfile } from '../services/live/me'
 import { syncAll } from '../services/live/sync'
@@ -55,6 +56,7 @@ import { useCountdown } from '../hooks/useCountdown'
 import { showToast } from '../store/toast'
 import { openLegal } from '../domain/legal'
 import { pickPhoto } from '../flows/photo'
+import type { PickedFile } from '../services/documents'
 import { MOBILE_NETWORKS } from '../domain/mobileNetwork'
 import { OTHER_CITY, STATES, cityOf, cityOptions, placeFields } from '../domain/cities'
 import { areaFields, areaOf, areaOptions, OTHER_AREA } from '../domain/areas'
@@ -85,17 +87,19 @@ export function SplashScreen() {
   const advance = React.useCallback(() => {
     nav.navigate(useSession.getState().onboarded ? 'login' : 'onboarding-1', { replace: true })
   }, [nav])
-  const restore = React.useCallback(async () => {
+  const restore = React.useCallback(async (retries = 1): Promise<void> => {
     setOffline(false)
+    // One blip (a slow first request) shouldn't stop the launch: try once more quietly, unless the phone is offline.
+    const failed = () => (retries > 0 && !deviceOffline() ? new Promise<void>((r) => setTimeout(r, 1500)).then(() => restore(retries - 1)) : setOffline(true))
     const [state] = await Promise.all([restoreSession(), new Promise<void>((r) => setTimeout(r, LIVE_SPLASH_MS))])
     if (state === 'signed-out') return advance()
-    if (state === 'offline') return setOffline(true)
+    if (state === 'offline') return failed()
     try {
       await enterApp(nav)
     } catch (e) {
       // A bug while loading (not a connection problem) would otherwise hide behind the offline message.
       if (__DEV__ && !(e instanceof ServiceError)) console.error('Splash: loading the app failed', e)
-      if (!(e instanceof ServiceError && e.code === 'session_ended')) setOffline(true)
+      if (!(e instanceof ServiceError && e.code === 'session_ended')) return failed()
     }
   }, [advance, nav])
   React.useEffect(() => {
@@ -109,6 +113,19 @@ export function SplashScreen() {
   }, [advance, restore])
   // Live: stuck for want of a connection, the splash tries again by itself once the phone is back online.
   React.useEffect(() => (LIVE && offline ? onReconnect(() => void restore()) : undefined), [offline, restore])
+  if (offline) {
+    return (
+      <Screen background="bg-white">
+        <Div className="flex-1 justify-center">
+          <OfflineState
+            title={deviceOffline() ? OFFLINE_TITLE : 'Can’t connect'}
+            body={deviceOffline() ? OFFLINE_BODY : restoreFailureMessage()}
+            onRetry={() => void restore(0)}
+          />
+        </Div>
+      </Screen>
+    )
+  }
   return (
     <Screen background="bg-white" padTop={false} padBottom={false}>
       <Btn
@@ -139,12 +156,6 @@ export function SplashScreen() {
           </P>
         </Div>
 
-        {offline && (
-          <Div className="mt-8 flex-col items-center gap-3 px-8">
-            <P className="text-center text-body-sm text-ink-500">{deviceOffline() ? NO_INTERNET : restoreFailureMessage()}</P>
-            <Button variant="secondary" onClick={() => void restore()}>Try again</Button>
-          </Div>
-        )}
 
         <Div className="absolute inset-x-0  flex-col items-center gap-3" style={{ bottom: DEVICE.safeBottom + 28 }}>
           <Span className="flex-row items-center gap-1.5 text-caption font-medium text-ink-400">
@@ -608,8 +619,10 @@ export function OtpScreen() {
 export function ProfileSetupScreen() {
   const nav = useNav()
   const profile = useProfile((s) => s.profile)
-  /* A new account starts without a photo, as the blueprint shows. */
-  const [photo, setPhoto] = React.useState<string | undefined>(undefined)
+  /* A new account starts without a photo, as the blueprint shows; live editing starts from the saved one. */
+  const [photo, setPhoto] = React.useState<string | undefined>(LIVE ? profile.photo : undefined)
+  const [photoFile, setPhotoFile] = React.useState<PickedFile | null>(null)
+  const choosePhoto = () => pickPhoto((uri, file) => { setPhoto(uri); setPhotoFile(file) })
   /* First time (after the OTP) it is a registration, step by step; later it edits the profile on one page.
      Fixed when the screen opens: the first save marks the profile complete before Home has loaded,
      and the wizard must not turn into the edit page meanwhile (or if loading then fails). */
@@ -652,7 +665,7 @@ export function ProfileSetupScreen() {
       if (LIVE) {
         const firstSave = registering
         try {
-          await saveProfile({ name: form.name, dob: form.dob, gender: form.gender, email: form.email, bloodGroup: form.bloodGroup, mobileNetwork: form.mobileNetwork, state: form.state, city: cityOf(form), area: areaOf(form) }, firstSave)
+          await saveProfile({ name: form.name, dob: form.dob, gender: form.gender, email: form.email, bloodGroup: form.bloodGroup, mobileNetwork: form.mobileNetwork, state: form.state, city: cityOf(form), area: areaOf(form) }, firstSave, photoFile)
           if (firstSave) await syncAll()
         } catch (e) {
           showToast(errorMessage(e, 'We could not save your profile. Please try again.'), 'critical')
@@ -821,17 +834,15 @@ export function ProfileSetupScreen() {
         <Div className="flex-1 px-6 pb-[150px]">
           <P className="mt-2 font-display text-[27px] font-extrabold leading-[32px] tracking-[-0.6px] text-ink-900">Your profile</P>
           <P className="mt-2 text-body leading-[21px] text-ink-500">This helps doctors give you safer, more accurate advice.</P>
-          {!LIVE && (
-            <Div className="mt-7  flex-col items-center">
-              <Div className="relative">
-                <Avatar src={photo} name={name || profile.name} size={96} radius={32} />
-                <IconButton size={32} tone="brand" label="Change photo" onClick={() => pickPhoto(setPhoto)} className="absolute -bottom-1 -right-1 ring-[3px] ring-white">
-                  <Camera className="h-[15px] w-[15px]" strokeWidth={2.2} />
-                </IconButton>
-              </Div>
-              <P className="mt-2.5 text-body-sm font-semibold text-brand-600">Add profile photo</P>
+          <Div className="mt-7  flex-col items-center">
+            <Div className="relative">
+              <Avatar src={photo} name={name || profile.name} size={96} radius={32} />
+              <IconButton size={32} tone="brand" label="Change photo" onClick={choosePhoto} className="absolute -bottom-1 -right-1 ring-[3px] ring-white">
+                <Camera className="h-[15px] w-[15px]" strokeWidth={2.2} />
+              </IconButton>
             </Div>
-          )}
+            <P className="mt-2.5 text-body-sm font-semibold text-brand-600">{photo ? 'Change photo' : 'Add profile photo (optional)'}</P>
+          </Div>
           <Div className="mt-7 gap-4">
             {aboutFields}
             {healthFields}
@@ -921,16 +932,15 @@ export function ProfileSetupScreen() {
 
         {step === 1 && (
           <Div className="gap-4 rounded-card bg-white p-4 shadow-tile">
-            {!LIVE && (
-              <Div className="flex-col items-center pb-1">
-                <Div className="relative">
-                  <Avatar src={photo} name={name || profile.name} size={84} radius={28} />
-                  <IconButton size={30} tone="brand" label="Change photo" onClick={() => pickPhoto(setPhoto)} className="absolute -bottom-1 -right-1 ring-[3px] ring-white">
-                    <Camera className="h-[14px] w-[14px]" strokeWidth={2.2} />
-                  </IconButton>
-                </Div>
+            <Div className="flex-col items-center pb-1">
+              <Div className="relative">
+                <Avatar src={photo} name={name || profile.name} size={84} radius={28} />
+                <IconButton size={30} tone="brand" label="Change photo" onClick={choosePhoto} className="absolute -bottom-1 -right-1 ring-[3px] ring-white">
+                  <Camera className="h-[14px] w-[14px]" strokeWidth={2.2} />
+                </IconButton>
               </Div>
-            )}
+              <P className="mt-2 text-caption font-semibold text-brand-600">{photo ? 'Change photo' : 'Add a profile photo (optional)'}</P>
+            </Div>
             {aboutFields}
           </Div>
         )}
@@ -951,7 +961,7 @@ export function ProfileSetupScreen() {
               {[
                 { Icon: Lock, text: 'Your records are encrypted and only your doctors see them.' },
                 { Icon: EyeOff, text: 'KDC+ never sells or shares your health data for advertising.' },
-                { Icon: ShieldCheck, text: 'You can download or delete your data at any time.' },
+                { Icon: ShieldCheck, text: 'You can download a copy of your data or delete your account at any time in Settings.' },
               ].map(({ Icon, text }) => (
                 <Div key={text} className="flex-row items-start gap-2.5">
                   <Icon className="mt-[2px] h-[15px] w-[15px] shrink-0 text-vital-600" strokeWidth={2.3} />

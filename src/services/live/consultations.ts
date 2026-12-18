@@ -22,6 +22,10 @@ export interface SessionView {
   endReason?: string | null
   patientJoinedAt?: string | null
   patientLeftAt?: string | null
+  /** Changes if KDC+ gives the visit to another doctor while the patient waits. */
+  doctorCode?: string
+  /** The doctor hasn't joined a few minutes past the start: the patient may reschedule for free. */
+  doctorLate?: boolean
   paymentStatus?: string
   /** Cancelled or missed: who, why, and the refund (rupees). */
   cancellation?: { by: string | null; reason: string | null; at: string | null; lateFee: number | string | null; refundAmount: number | string | null } | null
@@ -57,6 +61,34 @@ export interface JoinResult {
 /** Tells the server the call dropped or came back (shown to the doctor and on the admin monitor). */
 export const reportConnection = (code: string, event: 'dropped' | 'reconnected') =>
   api.post(`patient/consultations/${encodeURIComponent(code)}/connection`, { event })
+
+/** How often a call-quality sample is sent while the doctor is on the call (as the doctor app does). */
+export const QUALITY_SAMPLE_MS = 45_000
+
+export type StreamStats = { rtt?: number; totalPackets?: number; packetsLost?: number }
+export type PacketCount = { lost: number; total: number }
+
+/**
+ * One call-quality sample from the SDK's stats for the doctor's incoming streams: packet loss since the
+ * previous sample (the counters are cumulative) and the round-trip time. Null when there's nothing to
+ * measure yet. The same sum as the doctor app's CallRoom.
+ */
+export function qualitySample(prev: PacketCount | null, stats: StreamStats[]): { sample: { packetLossPct: number; latencyMs: number } | null; count: PacketCount } {
+  const num = (n: unknown) => (typeof n === 'number' && Number.isFinite(n) && n > 0 ? n : 0)
+  const count = stats.reduce((c, x) => ({ lost: c.lost + num(x.packetsLost), total: c.total + num(x.totalPackets) }), { lost: 0, total: 0 })
+  // A counter that went down (a stream restarted) starts a fresh window.
+  const base = prev && count.total >= prev.total && count.lost >= prev.lost ? prev : { lost: 0, total: 0 }
+  const lost = count.lost - base.lost
+  const total = count.total - base.total
+  const rtts = stats.map((x) => num(x.rtt)).filter((r) => r > 0)
+  if (total <= 0 && !rtts.length) return { sample: null, count }
+  const packetLossPct = total > 0 ? Math.min(100, Math.round((lost / (total + lost)) * 10000) / 100) : 0
+  const latencyMs = rtts.length ? Math.min(10000, Math.round(Math.max(...rtts))) : 0
+  return { sample: { packetLossPct, latencyMs }, count }
+}
+
+export const reportQuality = (code: string, sample: { packetLossPct: number; latencyMs: number }) =>
+  api.post(`patient/consultations/${encodeURIComponent(code)}/quality`, sample)
 
 export const getSession = (code: string) => api.get<SessionView>(`patient/consultations/${encodeURIComponent(code)}`)
 

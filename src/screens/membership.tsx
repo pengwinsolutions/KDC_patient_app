@@ -28,10 +28,11 @@ import { PAY_ONLINE, usePayments } from '../store/payments'
 import { LIVE } from '../services/config'
 import { errorMessage } from '../services/errors'
 import { endMembership, loadPlans } from '../services/live/membership'
+import { syncOne } from '../services/live/sync'
 import { memberPerks } from '../services/live/doctors'
 import { useCheckout } from '../flows/payment'
 import { planRate, planSummary, planTotals } from '../domain/pricing'
-import type { BenefitArea, Plan } from '../types'
+import type { BenefitArea, MembershipRecord, Plan } from '../types'
 import { renewalLabel } from '../services/account'
 import { showToast } from '../store/toast'
 
@@ -57,10 +58,23 @@ const areaLong = (plan: Plan, area: BenefitArea, label: string) => (areaFree(pla
 /** The offer in a few words, with free consultations named when the setting is on. */
 const offer = (plan: Plan, where?: string) => (freeConsults() ? `Free consults · ${planSummary(plan, ['pharmacy', 'diagnostics'])}` : planSummary(plan, undefined, where))
 
+/** The plan the member holds, as bought: it may be off sale, or sold at other rates, since. */
+const heldPlan = (m: MembershipRecord & { rates: Record<BenefitArea, number> | null }): Plan => {
+  const plan = planById(m.planId)
+  return { ...plan, name: m.planName ?? plan.name, months: m.planMonths ?? plan.months, discounts: m.rates ?? plan.discounts }
+}
+
+/** Live: the server takes no new plan while one is active, so say so before any payment starts. */
+function useAlreadyActive(): string | null {
+  const renews = useMembership((s) => (LIVE && s.status === 'active' ? s.renews : null))
+  return renews === null ? null : `You already have KDC+ Plus. A new plan can be bought once it ends${renews ? ` on ${renews}` : ''}.`
+}
+
 export function MembershipScreen() {
   const nav = useNav()
   const picked = useMembership((s) => s.pickedPlanId)
   const setPicked = useMembership((s) => s.pickPlan)
+  const alreadyActive = useAlreadyActive()
   // The plans on sale: bundled in demo, the server's in live (re-renders when they load).
   const plans = useMembership((s) => s.plans)
   const plan = planById(picked)
@@ -231,11 +245,17 @@ export function MembershipScreen() {
       </Div>
 
       <StickyBar>
-        <Div className="mb-2.5 flex-row items-baseline justify-between">
-          <Span className="text-body text-ink-500">{plan.name} subscription</Span>
-          <Span className="font-display text-[20px] font-extrabold tabular-nums text-ink-900">{rupee(plan.price)}</Span>
-        </Div>
-        <Button onClick={() => nav.navigate('membership-checkout')}>Continue</Button>
+        {alreadyActive ? (
+          <P className="text-center text-body-sm leading-[19px] text-ink-600">{alreadyActive}</P>
+        ) : (
+          <>
+            <Div className="mb-2.5 flex-row items-baseline justify-between">
+              <Span className="text-body text-ink-500">{plan.name} subscription</Span>
+              <Span className="font-display text-[20px] font-extrabold tabular-nums text-ink-900">{rupee(plan.price)}</Span>
+            </Div>
+            <Button onClick={() => nav.navigate('membership-checkout')}>Continue</Button>
+          </>
+        )}
       </StickyBar>
     </Screen>
   )
@@ -246,6 +266,7 @@ export function MembershipScreen() {
 export function MembershipCheckoutScreen() {
   const nav = useNav()
   const membership = useMembership()
+  const alreadyActive = useAlreadyActive()
   const savedMethods = usePayments((s) => s.methods)
   // Live: one way to pay, Cashfree checkout (UPI, cards, net banking, wallets).
   const methods = LIVE ? [PAY_ONLINE] : savedMethods
@@ -350,7 +371,8 @@ export function MembershipCheckoutScreen() {
       </Div>
 
       <StickyBar>
-        <Button onClick={pay}>Pay {rupee(total)}</Button>
+        {alreadyActive && <P className="mb-2.5 text-center text-body-sm leading-[19px] text-ink-600">{alreadyActive}</P>}
+        <Button disabled={alreadyActive !== null} onClick={pay}>Pay {rupee(total)}</Button>
       </StickyBar>
     </Screen>
   )
@@ -361,7 +383,7 @@ export function MembershipCheckoutScreen() {
 export function MembershipSuccessScreen() {
   const nav = useNav()
   const membership = useMembership()
-  const plan = planById(membership.planId)
+  const plan = heldPlan(membership)
 
   return (
     <Screen background="bg-ink-900" padBottom={false}>
@@ -426,12 +448,12 @@ export function MembershipSuccessScreen() {
 export function MembershipManageScreen() {
   const nav = useNav()
   const membership = useMembership()
-  const plan = planById(membership.planId)
+  const plan = heldPlan(membership)
   const pct = Math.min(100, Math.round((membership.daysLeft / (plan.months * 30)) * 100))
   const saved = totalSaved(membership.ledger)
   const byArea = savedByArea(membership.ledger)
   /** Compared with what the member paid, GST included. */
-  const paid = planTotals(plan).total
+  const paid = membership.paidTotal ?? planTotals(plan).total
   const [confirmingStop, setConfirmingStop] = React.useState(false)
   // The server's `autoRenew` flag: nothing charges a renewal, so it is the renewal-reminder preference.
   const toggleReminder = () => {
@@ -451,6 +473,12 @@ export function MembershipManageScreen() {
     } else membership.expire()
     nav.navigate('st-membership-expired', { replace: true })
   }
+  // Live: a notification can open this after the plan has ended.
+  React.useEffect(() => {
+    if (LIVE) void syncOne('membership').catch(() => undefined)
+  }, [])
+  if (LIVE && membership.status === 'expired') return <MembershipExpiredScreen />
+  if (LIVE && membership.status === 'none') return <MembershipScreen />
 
   return (
     <Screen background="bg-canvas" padBottom={false}>
@@ -561,7 +589,7 @@ export function MembershipManageScreen() {
             className="tap flex-row flex-1 items-center justify-center gap-2 rounded-ctl bg-white py-3.5 text-body font-semibold text-brand-600 shadow-tile"
           >
             <RefreshCw className="h-[15px] w-[15px]" strokeWidth={2.3} />
-            Change plan
+            {LIVE ? 'See plans' : 'Change plan'}
           </Btn>
           <Btn
             onPress={toggleReminder}

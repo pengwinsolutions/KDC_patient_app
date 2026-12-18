@@ -12,8 +12,11 @@ jest.doMock('../../src/services/config', () => ({
 
 const http = require('../../src/services/live/http') as typeof import('../../src/services/live/http')
 const { ServiceError } = require('../../src/services/errors') as typeof import('../../src/services/errors')
-const { saveRefreshToken, clearRefreshToken } = require('../../src/store/secure') as typeof import('../../src/store/secure')
+const { saveRefreshToken, clearRefreshToken, loadRefreshToken } = require('../../src/store/secure') as typeof import('../../src/store/secure')
 const { useSession } = require('../../src/store/session') as typeof import('../../src/store/session')
+
+const storage = require('../../src/store/storage') as typeof import('../../src/store/storage')
+const { logout } = require('../../src/store/reset') as typeof import('../../src/store/reset')
 
 const HTML_503 = '<html><head><title>503 Service Unavailable</title></head><body><h1>Service Unavailable</h1></body></html>'
 
@@ -91,6 +94,7 @@ describe('live http client: can’t connect', () => {
 describe('splash (restoreSession) message', () => {
   beforeEach(async () => {
     useSession.setState({ token: null })
+    storage.installId() // not a fresh install
     await saveRefreshToken('stored-refresh-token')
   })
   afterEach(() => clearRefreshToken())
@@ -122,5 +126,50 @@ describe('offline message', () => {
       expect(http.isLocalApi(url)).toBe(false)
       expect(http.offlineMessage(url)).toBe(http.CANT_CONNECT)
     }
+  })
+})
+
+describe('signing out', () => {
+  const tokens = JSON.stringify({ code: 1, data: { accessToken: 'a2', refreshToken: 'r2' } })
+
+  it('forgets the Keychain token before any network answer, so a relaunch is signed out', async () => {
+    await http.adoptSession({ accessToken: 'a1', refreshToken: 'r1' })
+    let drop = () => {}
+    global.fetch = jest.fn(() => new Promise((_, reject) => (drop = () => reject(new Error('offline'))))) as unknown as typeof fetch
+    logout()
+    await new Promise((r) => setTimeout(r, 0))
+    expect(await loadRefreshToken()).toBeNull()
+    expect(useSession.getState().token).toBeNull()
+    await expect(http.restoreSession()).resolves.toBe('signed-out')
+    for (let i = 0; i < 3; i++) {
+      drop()
+      await new Promise((r) => setTimeout(r, 0))
+    }
+  })
+
+  it('a refresh that was on its way does not bring the session back', async () => {
+    await http.adoptSession({ accessToken: 'a1', refreshToken: 'r1' })
+    useSession.setState({ token: null })
+    global.fetch = jest.fn(async () => {
+      await http.forgetSession()
+      return { status: 200, json: async () => JSON.parse(tokens) }
+    }) as unknown as typeof fetch
+    await expect(http.refreshSession()).resolves.toBeNull()
+    expect(await loadRefreshToken()).toBeNull()
+    expect(useSession.getState().token).toBeNull()
+  })
+
+  it('iPhone: a reinstalled app ignores the token the deleted one left in the Keychain; a relaunch keeps its own', async () => {
+    useSession.setState({ token: null })
+    await saveRefreshToken('left-behind')
+    global.fetch = jest.fn(async () => ({ status: 200, json: async () => JSON.parse(tokens) })) as unknown as typeof fetch
+    const first = jest.spyOn(storage, 'firstLaunch').mockReturnValueOnce(true)
+    await expect(http.restoreSession()).resolves.toBe('signed-out')
+    expect(global.fetch).not.toHaveBeenCalled()
+    await saveRefreshToken('r1')
+    first.mockReturnValueOnce(false)
+    await expect(http.restoreSession()).resolves.toBe('signed-in')
+    first.mockRestore()
+    expect(storage.firstLaunch()).toBe(false)
   })
 })

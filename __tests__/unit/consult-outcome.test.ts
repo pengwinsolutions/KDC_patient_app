@@ -1,5 +1,5 @@
 /** The waiting room's status chip and outcome, from the session the server returns. */
-import { consultOutcome, isClosed, sessionChip } from '../../src/domain/consultOutcome'
+import { consultOutcome, isClosed, movedWhileWaiting, sessionChip } from '../../src/domain/consultOutcome'
 import type { SessionView } from '../../src/services/live/consultations'
 
 const base: SessionView = {
@@ -54,4 +54,14 @@ test('open and completed consultations have no outcome; the chip follows the ses
   const done = { ...base, state: 'ended' as const, appointmentStatus: 'completed' }
   expect(sessionChip(done).label).toBe('Completed')
   expect(consultOutcome(done, 'Dr. A')).toBeNull()
+})
+
+test('a new time set by the doctor closes the room joined for the old one; joining or a late poll doesn’t', () => {
+  const joined = '2026-11-27T05:00:00Z'
+  expect(movedWhileWaiting({ ...base, scheduledAt: '2026-11-28T05:00:00Z' }, joined)).toBe(true)
+  expect(movedWhileWaiting({ ...base, appointmentStatus: 'waiting' }, joined)).toBe(false)
+  expect(movedWhileWaiting({ ...base, scheduledAt: '2026-11-27T05:00:00.000Z' }, joined)).toBe(false)
+  // Joined for the new time while an old poll is still cached.
+  expect(movedWhileWaiting({ ...base, appointmentStatus: 'waiting' }, '2026-11-28T05:00:00Z')).toBe(false)
+  expect(movedWhileWaiting({ ...base, scheduledAt: '2026-11-28T05:00:00Z' }, null)).toBe(false)
 })

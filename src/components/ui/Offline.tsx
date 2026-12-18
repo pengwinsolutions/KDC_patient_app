@@ -45,7 +45,7 @@ export function OfflineIllustration() {
 }
 
 /** The offline message with its "Try again" check. */
-export function OfflineState({ title = OFFLINE_TITLE, body = OFFLINE_BODY }: { title?: string; body?: string }) {
+export function OfflineState({ title = OFFLINE_TITLE, body = OFFLINE_BODY, onRetry }: { title?: string; body?: string; onRetry?: () => void }) {
   const checking = useConnectivity((s) => s.checking)
   return (
     <Div className="flex-col items-center px-8 text-center">
@@ -53,7 +53,7 @@ export function OfflineState({ title = OFFLINE_TITLE, body = OFFLINE_BODY }: { t
       <P className="mt-7 text-title-md text-ink-900">{title}</P>
       <P className="mt-2 max-w-[290px] text-center text-body leading-[22px] text-ink-500">{body}</P>
       <Div className="mt-8 w-full">
-        <Button loading={checking} onClick={() => void recheckConnectivity()} accessibilityLabel="Try again">
+        <Button loading={checking} onClick={onRetry ?? (() => void recheckConnectivity())} accessibilityLabel="Try again">
           Try again
         </Button>
       </Div>

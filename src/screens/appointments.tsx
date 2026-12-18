@@ -200,6 +200,7 @@ export function AppointmentListScreen() {
 /* =========================================== 21 — Appointment details ===== */
 
 function statusHeadline(a: Appointment): string {
+  if (a.missed) return 'Missed consultation'
   if (a.status === 'cancelled') return 'Appointment cancelled'
   if (a.paymentRequired) return 'Waiting for payment'
   if (a.status === 'completed') return 'Consultation completed'
@@ -314,7 +315,33 @@ export function AppointmentDetailScreen() {
           </Div>
         </Div>
 
-        {isOverdue(a) && (
+        {LIVE && a.status === 'cancelled' && (a.missed || a.reason || a.cancelledOn) && (
+          <Banner
+            tone="caution"
+            icon={<XCircle className="h-[16px] w-[16px]" strokeWidth={2.2} />}
+            title={a.reason ?? (a.missed ? 'Marked as not attended' : 'Cancelled')}
+            body={
+              [
+                a.cancelledOn ? `${a.missed ? 'Marked' : 'Cancelled'} on ${a.cancelledOn}.` : null,
+                a.missed && a.paymentStatus === 'paid' ? 'Missed consultations aren’t refunded.' : null,
+                a.missed ? 'Contact support if something went wrong.' : null,
+              ]
+                .filter(Boolean)
+                .join(' ') || undefined
+            }
+          />
+        )}
+
+        {a.doctorLate && (
+          <Banner
+            tone="caution"
+            icon={<CalendarClock className="h-[16px] w-[16px]" strokeWidth={2.2} />}
+            title={`${d.name} hasn’t joined yet`}
+            body={`You can reschedule for free, or keep waiting: if the doctor doesn’t join within ${(a.lateMinutes ?? 0) + careRules.doctorLateRefundMinutes} minutes of the start, you’re refunded automatically.`}
+          />
+        )}
+
+        {isOverdue(a) && !a.doctorLate && (
           <Div className="rounded-card bg-caution-50 p-4 ring-1 ring-inset ring-caution-200">
             <P className="text-title-sm text-ink-900">What happens now</P>
             <P className="mt-1 text-body-sm text-ink-600">
@@ -373,7 +400,7 @@ export function AppointmentDetailScreen() {
           <KeyValue label="Consultation type" value={verb} />
           <KeyValue label="Date" value={a.date} />
           <KeyValue label="Time" value={a.time} />
-          <KeyValue label="Duration" value={`${consultMinutes(a.mode)} minutes`} />
+          <KeyValue label="Duration" value={`${a.durationMin ?? consultMinutes(a.mode)} minutes`} />
           {a.location && <KeyValue label="Location" value={a.location} />}
           <KeyValue label="Patient" value={a.for} />
           <Divider className="my-2.5" />
@@ -407,7 +434,7 @@ export function AppointmentDetailScreen() {
             <KeyValue label={a.discountLabel ?? 'Discount'} value={`− ${rupee(a.discount)}`} tone="success" />
           )}
           <Divider className="my-2.5" />
-          <KeyValue label={a.paymentRequired ? 'Total to pay' : 'Total paid'} value={rupee(total)} strong />
+          <KeyValue label={a.paymentRequired || a.paymentStatus === 'unpaid' ? 'Total to pay' : 'Total paid'} value={rupee(total)} strong />
           {LIVE && a.refundAmount !== undefined && a.status === 'cancelled' && (
             <KeyValue label="Refunded" value={rupee(a.refundAmount)} tone="success" />
           )}

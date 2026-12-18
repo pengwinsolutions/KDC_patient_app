@@ -14,7 +14,7 @@
 import { PermissionsAndroid, Platform } from 'react-native'
 import { LIVE } from '../services/config'
 import { api } from '../services/live/http'
-import { notificationRoute } from '../services/live/notifications'
+import { notificationRoute, targetCode } from '../services/live/notifications'
 import { installId } from '../store/storage'
 import { showInAppPush } from '../store/inAppPush'
 import type { NotificationItem } from '../types'
@@ -45,7 +45,7 @@ export const pushAvailable = () => firebase() !== null
 export function pushRoute(remote: Remote): { screen: string; params: Record<string, unknown> } | null {
   const data = remote?.data ?? {}
   const type = typeof data.type === 'string' ? data.type : undefined
-  const code = typeof data.code === 'string' && data.code ? data.code : null
+  const code = targetCode(data.event, data)
   if (!type) return null
   return notificationRoute({ target: { type, code } } as NotificationItem)
 }

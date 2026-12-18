@@ -6,8 +6,9 @@
  * - Images open in the in-app viewer (FileViewerHost), on both platforms.
  * - Other files (PDFs) go to the iOS share sheet, which previews them and offers
  *   "Save to Files", Mail, Books and so on.
- * - Android has no built-in way to hand an in-memory PDF to another app; that needs a
- *   native file module (react-native-blob-util). Until then it says so plainly.
+ * - Android has no built-in way to hand an in-memory PDF to another app, so the server issues
+ *   a 5-minute link and the phone's browser downloads it. A server without that route yet
+ *   answers 404; then it says so plainly.
  */
 import { Linking, Platform, Share } from 'react-native'
 import { create } from 'zustand'
@@ -27,8 +28,8 @@ export const closeFileViewer = () => useFileViewer.setState({ file: null })
 
 export const isImage = (mime: string) => mime.startsWith('image/')
 
-/** Hands a downloaded file to whoever shows it; 'viewer' or 'shared'. Throws when this phone can't. */
-export async function present(file: DownloadedFile, os: string = Platform.OS): Promise<'viewer' | 'shared'> {
+/** Hands the file downloaded from `path` to whoever shows it. Throws when this phone can't. */
+export async function present(file: DownloadedFile, path: string, os: string = Platform.OS): Promise<'viewer' | 'shared' | 'browser'> {
   if (isImage(file.mime)) {
     useFileViewer.setState({ file })
     return 'viewer'
@@ -38,15 +39,24 @@ export async function present(file: DownloadedFile, os: string = Platform.OS): P
     await Share.share({ url: file.dataUri, title: file.name })
     return 'shared'
   }
-  throw new ServiceError('unsupported', ANDROID_PDF)
+  const link = await api.post<{ path: string }>('patient/download-links', { path }).catch((e: unknown) => {
+    // The file itself was just downloaded, so a 404 here means the server has no link route yet.
+    throw e instanceof ServiceError && e.code === 'not_found' ? new ServiceError('unsupported', ANDROID_PDF) : e
+  })
+  await openLink(link.path)
+  showToast('Downloading your file', 'success', `${file.name} · it’ll be in Downloads`)
+  return 'browser'
 }
 
+/** A signed download link, opened in the phone's browser. */
+const openLink = (path: string) => Linking.openURL(`${API_CONFIG.baseUrl}/${path}`)
+
 /** Downloads and opens `path` (an API path such as `patient/invoices/INV-1/pdf`). One file at a time. */
-export async function openFile(path: string, name: string): Promise<'viewer' | 'shared' | 'busy'> {
+export async function openFile(path: string, name: string): Promise<'viewer' | 'shared' | 'browser' | 'busy'> {
   if (useFileViewer.getState().opening) return 'busy'
   useFileViewer.setState({ opening: path })
   try {
-    return await present(await download(path, name))
+    return await present(await download(path, name), path)
   } finally {
     useFileViewer.setState({ opening: null })
   }
@@ -97,7 +107,7 @@ export async function downloadPrescription(code: string, os: string = Platform.O
   useFileViewer.setState({ opening: filePaths.prescription(code) })
   try {
     const link = await api.post<{ path: string }>(`patient/prescriptions/${encodeURIComponent(code)}/download-link`)
-    await Linking.openURL(`${API_CONFIG.baseUrl}/${link.path}`)
+    await openLink(link.path)
     showToast('Downloading your prescription', 'success', `Prescription-${code}.pdf · it’ll be in Downloads`)
   } catch (e) {
     showToast(errorMessage(e, fallback), 'critical')

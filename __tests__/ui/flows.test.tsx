@@ -41,7 +41,7 @@ jest.mock('../../src/navigation/navigation', () => ({
   MAIN: 'main',
   resetAction: jest.fn(),
 }))
-jest.mock('@react-navigation/native', () => ({ useNavigation: () => ({ setOptions: jest.fn() }) }))
+jest.mock('@react-navigation/native', () => ({ useNavigation: () => ({ setOptions: jest.fn() }), useIsFocused: () => true }))
 jest.mock('../../src/store/toast', () => ({
   ...jest.requireActual('../../src/store/toast'),
   showToast: jest.fn(),
@@ -208,6 +208,14 @@ describe('booking', () => {
     await press(r.root, 'In-Person Consultation')
     expect(useBooking.getState().mode).toBe('clinic')
     expect(nav.navigate).toHaveBeenCalledWith('clinic-location')
+  })
+
+  it('a type picked on Home isn’t asked again', async () => {
+    useBooking.getState().chooseMode('clinic')
+    await render(<ConsultTypeScreen />)
+    expect(useBooking.getState().mode).toBe('clinic')
+    expect(useBooking.getState().presetMode).toBeNull()
+    expect(nav.navigate).toHaveBeenCalledWith('clinic-location', { replace: true })
   })
 
   it('updates the date and clears the slot', async () => {

@@ -10,3 +10,11 @@ test('VideoSDK credentials are joinable; LiveKit, none and incomplete ones are n
   expect(callableMedia({ ...base, provider: 'videosdk', token: '' })).toBeNull()
   expect(callableMedia(null)).toBeNull()
 })
+
+test('a call-quality sample is the loss since the last one and the worst round trip', () => {
+  const { qualitySample } = require('../../src/services/live/consultations') as typeof import('../../src/services/live/consultations')
+  const first = qualitySample(null, [{ totalPackets: 990, packetsLost: 10, rtt: 80 }, { totalPackets: 0, rtt: 120 }])
+  expect(first.sample).toEqual({ packetLossPct: 1, latencyMs: 120 })
+  expect(qualitySample(first.count, [{ totalPackets: 1990, packetsLost: 10 }]).sample).toEqual({ packetLossPct: 0, latencyMs: 0 })
+  expect(qualitySample(null, []).sample).toBeNull()
+})

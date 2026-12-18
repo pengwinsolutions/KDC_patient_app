@@ -57,7 +57,7 @@ How live builds behave, following the backend's rules:
   - The catalogue, stock and prices come from the server.
   - Prescription medicines need a KDC+ prescription or an uploaded photo; the server says what isn't covered.
   - Orders and bookings show the server's stages.
-  - Lab reports show their results; report files, invoices and documents open through `src/flows/files.ts` (images in the app, PDFs in the iOS share sheet).
+  - Lab reports show their results; report files, invoices and documents open through `src/flows/files.ts` (images in the app, PDFs in the iOS share sheet; on Android the browser downloads them from a 5-minute link, `POST patient/download-links`).
   - Unpaid online orders and lab bookings offer "Complete payment" while the server holds them; tests and medicine orders can be for a family member.
 - **KDC+ Plus subscription** (`membership` module): plans, subscriber rates and savings come from the server, so displayed subscriber prices match the bills. Auto-renew is only a saved preference, because recurring billing isn't built.
 - **Account:** family, medical info, addresses, the health timeline, notifications, settings (saved on the server) and support tickets (My tickets: threads and replies).
@@ -65,7 +65,6 @@ How live builds behave, following the backend's rules:
 - **Not yet:**
   - push notifications (needs the KDC+ Firebase files)
   - profile, family and doctor photos (need authenticated image loading)
-  - opening PDFs on Android (needs a native file module such as react-native-blob-util)
   - PDF prescription upload (no document picker installed)
   - the delivery and home-collection fees before ordering (not in the public settings)
   - distance-based doctor search (the app doesn't ask for location)

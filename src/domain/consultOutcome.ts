@@ -25,6 +25,10 @@ export function sessionChip(s: SessionView | undefined | null): { label: string;
   return { label: 'Scheduled', tone: 'neutral' }
 }
 
+/** The consultation got a new time (by the doctor or KDC+) while the patient was in the room they joined for `joinedFor`. */
+export const movedWhileWaiting = (s: Pick<SessionView, 'appointmentStatus' | 'scheduledAt'> | undefined | null, joinedFor: string | null) =>
+  Boolean(s && joinedFor && s.appointmentStatus === 'confirmed' && Date.parse(s.scheduledAt) !== Date.parse(joinedFor))
+
 const DOCTOR_LATE = 'The doctor did not join'
 const BY: Record<string, string> = { patient: 'You cancelled it', doctor: 'The doctor cancelled it', admin: 'KDC+ cancelled it', system: 'KDC+ cancelled it' }
 

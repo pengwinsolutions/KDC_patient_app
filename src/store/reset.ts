@@ -30,7 +30,8 @@ export function logout() {
     // This phone leaves the account first (that needs the session), then the session ends.
     // Both modules resolved now, not after the network call (nothing loads mid-sign-out).
     const { stopPush } = require('../notifications/push') as typeof import('../notifications/push')
-    const { endSession } = require('../services/live/http') as typeof import('../services/live/http')
+    const { endSession, forgetSession } = require('../services/live/http') as typeof import('../services/live/http')
+    void forgetSession()
     void stopPush(token).finally(() => endSession(token))
   }
   wipeLocalData()

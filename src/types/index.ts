@@ -175,12 +175,18 @@ export interface Appointment {
   /** Live: what the server allows now, and the linked records. */
   memberId?: string
   startsAt?: string
+  /** Live: the booked length, in minutes. */
+  durationMin?: number
+  /** Live: the patient didn't come (server status no_show); it is listed with the cancelled ones. */
+  missed?: boolean
   paymentStatus?: string
   refundAmount?: number
   lateFee?: number
   lateMinutes?: number
   canCancel?: boolean
   canReschedule?: boolean
+  /** Live: the patient is waiting and the doctor hasn't joined: they may reschedule for free. */
+  doctorLate?: boolean
   canGiveFeedback?: boolean
   prescriptionCode?: string
   /** Live: the call has ended and the doctor is still writing the notes / prescription. */
@@ -224,6 +230,8 @@ export interface PrescriptionDoc {
   advice: string[]
   investigations: string[]
   followUp: string
+  /** Live: the follow-up date the doctor set (YYYY-MM-DD), when one is required. */
+  followUpDate?: string
   /** Live: still valid for ordering medicines (issued, not past its valid-until date). */
   active?: boolean
   /** Live: the doctor cancelled it (never valid for ordering), and why. */
@@ -455,7 +463,7 @@ export interface DiagnosticOrder {
   /** Live: the server's payment state (unpaid, paid, refunded, partially_refunded, waived). */
   paymentStatus?: string
   /** Live: the server's bill (total is `amount`): the member saving applies after the lab-visit discount; the home fee is added last. */
-  bill?: { subtotal: number; visitDiscount: number; memberSaving: number; homeFee: number }
+  bill?: { subtotal: number; visitDiscount: number; memberSaving: number; homeFee: number; cashDue?: number; cashDueCollected?: boolean; cashDueOutstanding?: number }
   /** Live, cancelled: what was refunded. */
   refunded?: number
   paymentRequired?: boolean
@@ -489,6 +497,8 @@ export interface PatientReport {
   status: 'ready' | 'processing'
   flagged: number
   pages: number
+  /** Live: the full name of the person tested. */
+  person?: string
   /** Live: the lab booking it came from, to track it while the report is processing. */
   bookingCode?: string
   /** Live: when the sample was collected (a day label), if known. */
@@ -584,6 +594,10 @@ export interface MembershipRecord {
   daysLeft: number
   autoRenew: boolean
   ledger: SavingsEntry[]
+  /** Live: what was paid (GST included) and the plan as it was bought; its price may have changed, or it may be off sale. */
+  paidTotal?: number
+  planName?: string
+  planMonths?: number
 }
 
 /* ----------------------------------------------------------- Notifications */

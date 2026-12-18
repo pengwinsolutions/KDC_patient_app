@@ -217,7 +217,7 @@ export interface ApiLabBooking {
   slot: { date: string; window: string; startsAt: string; endsAt: string }
   address: ApiAddressSnapshot | null
   people: { id: number; memberId: number | null; name: string; tests: { code: string; name: string; price: number | string }[]; report: { code: string; status: string } | null }[]
-  bill: { subtotal: number | string; visitDiscount: number | string; memberSaving: number | string; homeFee: number | string; total: number | string }
+  bill: { subtotal: number | string; visitDiscount: number | string; memberSaving: number | string; homeFee: number | string; total: number | string; cashDue?: number | string | null; cashDueCollected?: boolean; cashDueOutstanding?: number | string }
   paymentType: 'online' | 'cash'
   paymentStatus: string
   paymentRequired: boolean
@@ -299,7 +299,7 @@ export function toDiagnosticOrder(b: ApiLabBooking): DiagnosticOrder {
     holdExpiresAt: b.paymentRequired ? (b.holdExpiresAt ?? null) : null,
     paymentType: b.paymentType,
     paymentStatus: b.paymentStatus,
-    bill: { subtotal: num(b.bill.subtotal), visitDiscount: num(b.bill.visitDiscount), memberSaving: num(b.bill.memberSaving), homeFee: num(b.bill.homeFee) },
+    bill: { subtotal: num(b.bill.subtotal), visitDiscount: num(b.bill.visitDiscount), memberSaving: num(b.bill.memberSaving), homeFee: num(b.bill.homeFee), ...(num(b.bill.cashDue) > 0 ? { cashDue: num(b.bill.cashDue), cashDueCollected: Boolean(b.bill.cashDueCollected), cashDueOutstanding: num(b.bill.cashDueOutstanding ?? 0) } : {}) },
     refunded: b.cancellation?.refundAmount != null ? num(b.cancellation.refundAmount) : undefined,
     canReschedule: b.canReschedule ?? false,
     reschedulesLeft: b.reschedulesLeft,

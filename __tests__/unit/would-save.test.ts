@@ -46,6 +46,11 @@ describe('tracking a medicine order’s delivery window', () => {
   it('says Today or Tomorrow while true, the date otherwise, and keeps old orders as stored', () => {
     expect(deliveryWindow('23 Nov, 5–8 PM', now)).toBe('Today · 5–8 PM')
     expect(deliveryWindow('24 Nov, 9 AM–12 PM', now)).toBe('Tomorrow · 9 AM–12 PM')
+    const { windowPassed } = require('../../src/services/live/pharmacy') as typeof import('../../src/services/live/pharmacy')
+    expect(windowPassed('22 Nov, 5–8 PM', now)).toBe(true)
+    expect(windowPassed('23 Nov, 5–8 PM', now)).toBe(false)
+    expect(windowPassed('Today, 5–8 PM', now)).toBe(false)
+    expect(windowPassed('28 Dec, 5–8 PM', new Date('2027-01-02T06:00:00Z'))).toBe(true)
     expect(deliveryWindow('20 Nov, 5–8 PM', now)).toBe('20 Nov · 5–8 PM')
     expect(deliveryWindow('Today, 5–8 PM', now)).toBe('Today · 5–8 PM')
   })

@@ -292,7 +292,7 @@ export function AppointmentCard({
     <Card onClick={onClick} elevation="tile" className="p-4">
       <Div className="flex-row items-center justify-between gap-3">
         <StatusBadge tone={(appointment.paymentRequired || isOverdue(appointment) ? 'caution' : statusTone) as any} dot>
-          {appointment.paymentRequired ? 'Awaiting payment' : isOverdue(appointment) ? 'Not completed' : appointment.status === 'in-progress' ? 'In progress' : appointment.status}
+          {appointment.paymentRequired ? 'Awaiting payment' : isOverdue(appointment) ? 'Not completed' : appointment.status === 'in-progress' ? 'In progress' : appointment.missed ? 'Missed' : appointment.status}
         </StatusBadge>
         <Span className="text-caption tabular-nums text-ink-400">{appointment.bookingId}</Span>
       </Div>
@@ -404,7 +404,7 @@ export function MedicineCard({
         </Btn>
 
         <Div className="mt-2.5 flex-row items-center justify-between gap-2">
-          <Div className="flex-row items-baseline gap-1.5">
+          <Div className="min-w-0 flex-1 flex-row flex-wrap items-baseline gap-x-1.5">
             <Span className="text-title-sm text-ink-900">{rupee(memberPrice(medicine.price, 'pharmacy'))}</Span>
             {memberPrice(medicine.price, 'pharmacy') !== medicine.price ? (
               <>

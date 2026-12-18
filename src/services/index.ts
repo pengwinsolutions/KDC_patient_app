@@ -18,6 +18,8 @@ import {
   type ProfileService,
 } from './account'
 import { LIVE } from './config'
+import { mockContentService, type ContentService } from './content'
+import { liveContentService } from './live/content'
 import { liveAuthService } from './live/auth'
 import './live/sync-care'
 import './live/sync-money'
@@ -36,6 +38,7 @@ export interface Services {
   profile: ProfileService
   membership: MembershipService
   help: HelpService
+  content: ContentService
 }
 
 /**
@@ -56,4 +59,5 @@ export const services: Services = {
   profile: LIVE ? liveProfileService : mockProfileService,
   membership: mockMembershipService,
   help: mockHelpService,
+  content: LIVE ? liveContentService : mockContentService,
 }

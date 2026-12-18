@@ -19,7 +19,7 @@ jest.doMock('../../src/navigation/navigation', () => ({
   MAIN: 'main',
   resetAction: jest.fn(),
 }))
-jest.doMock('@react-navigation/native', () => ({ useNavigation: () => ({ setOptions: jest.fn() }) }))
+jest.doMock('@react-navigation/native', () => ({ useNavigation: () => ({ setOptions: jest.fn() }), useIsFocused: () => true }))
 jest.doMock('../../src/store/toast', () => ({ ...jest.requireActual('../../src/store/toast'), showToast: jest.fn() }))
 const auth = { requestOtp: jest.fn(), verifyOtp: jest.fn() }
 jest.doMock('../../src/services/live/auth', () => ({ liveAuthService: auth }))
@@ -142,7 +142,7 @@ describe('profile setup for a new account', () => {
     expect(textOf(r.root)).toContain('Review and consent')
     expect(nav.resetTo).not.toHaveBeenCalled()
     await press(r.root, 'Create my account')
-    expect(saveProfile).toHaveBeenLastCalledWith(expect.objectContaining({ name: 'Asha Sharma' }), true)
+    expect(saveProfile).toHaveBeenLastCalledWith(expect.objectContaining({ name: 'Asha Sharma' }), true, null)
     expect(nav.resetTo).toHaveBeenCalledWith('home', 'home')
   })
 

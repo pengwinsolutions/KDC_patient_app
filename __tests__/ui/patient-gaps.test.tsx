@@ -93,6 +93,98 @@ describe('appointment detail', () => {
   })
 })
 
+describe('appointment detail: how it ended, and a late doctor', () => {
+  const past = { id: 'KDC-AP-9', bookingId: 'KDC-AP-9', doctorId: 'KDC-DR-1', mode: 'video' as const, date: '9 Dec 2025', dateIso: '2025-12-09', time: '10:00 AM', status: 'cancelled' as const, fee: 500, platformFee: 0, discount: 0, for: 'Self', durationMin: 20 }
+  const show = async (a: Record<string, unknown>) => {
+    useAppointments.setState({ items: [{ ...past, ...a }] as never, complete: jest.fn(async () => undefined) })
+    nav.params = { id: past.id }
+    return textOf((await render(<AppointmentDetailScreen />)).root)
+  }
+
+  it('a missed visit says missed and why there is no refund', async () => {
+    const text = await show({ missed: true, paymentStatus: 'paid', reason: 'Marked as not attended' })
+    expect(text).toContain('Missed consultation')
+    expect(text).not.toContain('Appointment cancelled')
+    expect(text).toContain('Missed consultations aren’t refunded. Contact support if something went wrong.')
+    expect(text).toContain('20 minutes')
+  })
+
+  it('a cancelled one says who, why and when', async () => {
+    const text = await show({ reason: 'Cancelled by the doctor', cancelledOn: '8 Dec 2025, 4:00 PM', paymentStatus: 'refunded' })
+    expect(text).toContain('Cancelled by the doctor')
+    expect(text).toContain('Cancelled on 8 Dec 2025, 4:00 PM.')
+    expect(text).not.toContain('aren’t refunded')
+  })
+
+  it('the automatic refund is counted from the announced delay', async () => {
+    expect(await show({ status: 'confirmed', dateIso: '2099-12-09', doctorLate: true, lateMinutes: 30 })).toContain('within 45 minutes of the start')
+  })
+})
+
+describe('booking type', () => {
+  it('moves off a type the doctor doesn’t offer', async () => {
+    const { ConsultTypeScreen } = require('../../src/screens/booking') as typeof import('../../src/screens/booking')
+    const { useBooking } = require('../../src/store/booking') as typeof import('../../src/store/booking')
+    const { mergeCatalog, NO_DOCTOR } = require('../../src/store/catalog') as typeof import('../../src/store/catalog')
+    mergeCatalog('doctors', [{ ...NO_DOCTOR, id: 'KDC-DR-V', name: 'Dr. V', modes: ['video'] }])
+    useBooking.setState({ doctorId: 'KDC-DR-V', mode: 'clinic' })
+    const r = await render(<ConsultTypeScreen />)
+    expect(useBooking.getState().mode).toBe('video')
+    await press(r.root, 'Continue')
+    expect(nav.navigate).toHaveBeenCalledWith('select-date')
+  })
+})
+
+describe('help before signing in', () => {
+  it('offers the support call, not tickets, the assistant or chat', async () => {
+    const { HelpScreen } = require('../../src/screens/profile') as typeof import('../../src/screens/profile')
+    const { useSession } = require('../../src/store/session') as typeof import('../../src/store/session')
+    useSession.setState({ token: null })
+    const out = textOf((await render(<HelpScreen />)).root)
+    expect(out).toContain('Call support')
+    for (const t of ['My tickets', 'Ask KDC+ Assistant', 'Chat support']) expect(out).not.toContain(t)
+    await cleanup()
+    useSession.setState({ token: 't' })
+    const signedIn = textOf((await render(<HelpScreen />)).root)
+    for (const t of ['My tickets', 'Ask KDC+ Assistant', 'Chat support']) expect(signedIn).toContain(t)
+    useSession.setState({ token: null })
+  })
+})
+
+describe('KDC+ Plus', () => {
+  const { MembershipManageScreen, MembershipScreen, MembershipCheckoutScreen } = require('../../src/screens/membership') as typeof import('../../src/screens/membership')
+  const { useMembership } = require('../../src/store/membership') as typeof import('../../src/store/membership')
+  const { toRecord } = require('../../src/services/live/membership') as typeof import('../../src/services/live/membership')
+  const plan = { id: 'annual', name: '12 months', price: 1500, months: 12, discount: 25, gst: 270, total: 1770 }
+  const held = { status: 'active' as const, code: 'M1', plan: { code: 'old', name: 'Founders', months: 24 }, total: 2950, renewsAt: '2099-01-10T05:00:00Z', daysLeft: 300 }
+  const both = { pickedPlanId: 'annual', plans: [plan] }
+  afterEach(() => useMembership.getState().reset())
+
+  it('shows the plan and amount as bought, not today’s price', async () => {
+    useMembership.setState({ ...both, ...toRecord(held) })
+    const text = textOf((await render(<MembershipManageScreen />)).root)
+    expect(text).toContain('₹2,950')
+    expect(text).toContain('Founders')
+    expect(text).toContain('See plans')
+  })
+
+  it('an active member can’t start a payment the server refuses', async () => {
+    useMembership.setState({ ...both, ...toRecord(held) })
+    const r = await render(<MembershipScreen />)
+    expect(textOf(r.root)).toContain('You already have KDC+ Plus. A new plan can be bought once it ends on 10 Jan 2099.')
+    await expect(press(r.root, 'Continue')).rejects.toThrow(/No pressable/)
+    const co = await render(<MembershipCheckoutScreen />)
+    expect(textOf(co.root)).toContain('You already have KDC+ Plus.')
+  })
+
+  it('an ended subscription opened from a notification says it ended', async () => {
+    useMembership.setState({ ...both, ...toRecord({ ...held, status: 'expired' }) })
+    const text = textOf((await render(<MembershipManageScreen />)).root)
+    expect(text).toContain('Your subscription has ended')
+    expect(text).not.toContain('End subscription now')
+  })
+})
+
 describe('appointment detail: free bookings', () => {
   const free = { id: 'KDC-AP-2', bookingId: 'KDC-AP-2', doctorId: 'KDC-DR-1', mode: 'video' as const, date: '9 Dec 2099', dateIso: '2099-12-09', time: '10:00 AM', status: 'confirmed' as const, fee: 500, platformFee: 0, discount: 500, for: 'Self', paymentStatus: 'waived', canCancel: true }
 

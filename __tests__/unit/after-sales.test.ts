@@ -1,6 +1,7 @@
 /** Wave 5 domain rules: the return window, what's still returnable, the return draft's checks, return steps and proposals. */
 import {
   canRequestReturn,
+  returnStatusLabel,
   changeLineText,
   changeTimeLeft,
   openChange,
@@ -72,6 +73,11 @@ describe('returns', () => {
     const rejected = returnSteps(ret({ status: 'rejected', decision: { at: '2026-11-22T10:00:00.000Z', note: 'Seal was intact' } }), when)
     expect(rejected[1]).toMatchObject({ title: 'Not accepted', state: 'failed' })
     expect(rejected[1].body).toContain('Seal was intact')
+    const closed = ret({ status: 'cancelled', decision: { at: '2026-11-22T10:00:00.000Z', note: 'Approved. Not received: nobody handed it over' } })
+    expect(returnSteps(closed, when)[1]).toMatchObject({ title: 'Closed: not received', body: 'The medicines didn’t reach the pharmacy (nobody handed it over). Nothing was refunded.' })
+    expect(returnStatusLabel(closed)).toBe('Not received')
+    expect(returnSteps(ret({ status: 'cancelled' }), when)[1].body).toBe('You withdrew this return.')
+    expect(returnStatusLabel(ret({ status: 'cancelled' }))).toBe('Withdrawn')
     const refunded = returnSteps(
       ret({ status: 'refunded', decision: { at: '2026-11-22T10:00:00.000Z', note: null }, receivedAt: '2026-11-23T10:00:00.000Z', creditNote: { number: 'PAB12C/2627/0001', totalPaise: 3100, issuedAt: '2026-11-23T10:00:00.000Z' }, refund: { amountPaise: 3100, method: 'online', at: '2026-11-23T11:00:00.000Z' } }),
       when,

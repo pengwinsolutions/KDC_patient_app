@@ -28,9 +28,10 @@ import { useSettings, type Toggles } from '../store/settings'
 import { getDoctor, useCatalog } from '../store/catalog'
 import { upcomingOf, useAppointments } from '../store/appointments'
 import { showToast } from '../store/toast'
+import { useSession } from '../store/session'
 import { openLegal } from '../domain/legal'
 import { logout } from '../store/reset'
-import { useHelpSearch } from '../hooks/queries'
+import { useArticle, useArticles, useHelpSearch } from '../hooks/queries'
 import { useQuery } from '@tanstack/react-query'
 import { LIVE } from '../services/config'
 import { errorMessage } from '../services/errors'
@@ -39,12 +40,14 @@ import { deleteAccount, requestDeletionCode } from '../services/live/account'
 import { useCountdown } from '../hooks/useCountdown'
 import { loadRecordCounts } from '../services/live/records'
 import { createTicket, loadTicketCategories } from '../services/live/support'
+import { AssistantCard } from './assistant-card'
 import { filePaths, openFileOrToast } from '../flows/files'
 import { useAppConfig, useFeature } from '../store/appConfig'
 import { useRecords } from '../store/records'
 import { orderPrescription } from '../flows/prescriptions'
 import { pickPhoto } from '../flows/photo'
 import { plural } from '../domain/plural'
+import { shareMyData } from '../flows/dataExport'
 
 /* ============================================== 48 — Notifications ======== */
 
@@ -169,7 +172,7 @@ export function ProfileScreen() {
     { Icon: CreditCard, label: 'Payments', sub: 'Invoices and refunds', screen: 'payments' },
   ]
   const accountMenu = [
-    { Icon: MapPin, label: 'Saved addresses', sub: `${addressCount} addresses`, screen: 'addresses' },
+    { Icon: MapPin, label: 'Saved addresses', sub: plural(addressCount, 'address', 'addresses'), screen: 'addresses' },
     { Icon: Bell, label: 'Notifications', sub: 'Push, SMS and email', screen: 'notifications' },
     { Icon: LifeBuoy, label: 'Help & support', sub: 'Chat, call and FAQs', screen: 'help' },
     { Icon: SettingsIcon, label: 'Settings', sub: 'Notifications, legal, account', screen: 'settings' },
@@ -183,16 +186,16 @@ export function ProfileScreen() {
           <Div className="flex-row items-center gap-4">
             <Div className="relative">
               <Avatar src={patient.photo} name={patient.name} size={72} radius={24} />
-              {/* Live: profile photos need authenticated image loading, not built yet. */}
-              {!LIVE && <IconButton
+              {/* Live: the photo is uploaded from the edit screen, with the rest of the profile. */}
+              <IconButton
                 size={26}
                 tone="brand"
                 label="Edit photo"
-                onClick={() => pickPhoto((photo) => setProfile({ ...patient, photo }))}
+                onClick={() => (LIVE ? nav.navigate('profile-setup') : pickPhoto((photo) => setProfile({ ...patient, photo })))}
                 className="absolute -bottom-1 -right-1 ring-[3px] ring-white"
               >
                 <Pencil className="h-[12px] w-[12px]" strokeWidth={2.4} />
-              </IconButton>}
+              </IconButton>
             </Div>
             <Div className="min-w-0 flex-1">
               <P className="truncate text-title-md text-ink-900">{patient.name}</P>
@@ -471,12 +474,18 @@ export function HelpScreen() {
   const recent = upcomingOf(appointments)[0]
   const result = useHelpSearch(text)
   const [contact, setContact] = React.useState(false)
+  // Opened from the sign-in screen: tickets, the assistant and chat all need a session.
+  const signedIn = useSession((s) => Boolean(s.token)) || !LIVE
   // Live: the support line and email an admin set (config/public), else the published defaults.
   const supportPhone = useAppConfig((s) => s.supportPhone)
   const supportEmail = useAppConfig((s) => s.supportEmail)
   const topics = result.data?.topics ?? []
   const questions = result.data?.questions ?? []
   const nothing = result.isSuccess && topics.length === 0 && questions.length === 0
+  // Admin-published articles (Content); none or a failed load shows nothing.
+  const articles = useArticles().data ?? []
+  const [articleSlug, setArticleSlug] = React.useState<string | null>(null)
+  const article = useArticle(articleSlug)
   return (
     <Screen background="bg-canvas" padBottom={false}>
       <Div className="bg-white px-5 pb-4" style={{ marginTop: -DEVICE.safeTop, paddingTop: DEVICE.safeTop }}>
@@ -485,7 +494,7 @@ export function HelpScreen() {
           title="Help & support"
           border={false}
           right={
-            LIVE ? (
+            LIVE && signedIn ? (
               <Btn onPress={() => nav.navigate('support-tickets')} className="tap px-1 py-1 text-body-sm font-semibold text-brand-600">
                 My tickets
               </Btn>
@@ -498,8 +507,9 @@ export function HelpScreen() {
       </Div>
 
       <Div className="flex-1 px-5 pb-[140px] pt-4">
+        {signedIn && <AssistantCard className="mb-5" />}
         {/* Contextual help */}
-        <SectionHeader title="Need help with something recent?" className="!px-0 pb-2.5" />
+        {signedIn && recent && <SectionHeader title="Need help with something recent?" className="!px-0 pb-2.5" />}
         {recent && (
         <Card
           elevation="tile"
@@ -521,9 +531,26 @@ export function HelpScreen() {
         </Card>
         )}
 
+        {!text.trim() && articles.length > 0 && (
+        <Div className="mt-5">
+          <SectionHeader title="Articles" className="!px-0 pb-2.5" />
+          <Group>
+            {articles.map((a, i) => (
+              <ListRow
+                key={a.id}
+                onClick={() => setArticleSlug(a.slug)}
+                title={<Span className="text-body">{a.title}</Span>}
+                subtitle={a.summary ?? `${a.readMinutes} min read`}
+                last={i === articles.length - 1}
+              />
+            ))}
+          </Group>
+        </Div>
+        )}
+
         {nothing && (
           <Div className="pt-6">
-            <StateBlock compact icon={<LifeBuoy className="h-[26px] w-[26px]" strokeWidth={1.9} />} title="No articles found" body="Our team can help — chat or call below." />
+            <StateBlock compact icon={<LifeBuoy className="h-[26px] w-[26px]" strokeWidth={1.9} />} title="No articles found" body={signedIn ? 'Our team can help — chat or call below.' : 'Our team can help — call below.'} />
           </Div>
         )}
 
@@ -573,30 +600,40 @@ export function HelpScreen() {
         </Div>
       </SheetModal>
 
+      <SheetModal visible={articleSlug !== null} onClose={() => setArticleSlug(null)} title={article.data?.title ?? articles.find((a) => a.slug === articleSlug)?.title}>
+        <Div className="pb-2">
+          <P className="text-body leading-[22px] text-ink-600">
+            {article.data?.body ?? (article.isError ? errorMessage(article.error, 'Could not open this article.') : 'Loading…')}
+          </P>
+        </Div>
+      </SheetModal>
+
       <StickyBar>
         <Div className="flex-row gap-2.5">
           <Button
             variant="tertiary"
-            className="flex-1"
+            className="flex-1 !px-3"
             onClick={() => (LIVE ? void Linking.openURL(`tel:${supportPhone.replace(/[^\d+]/g, '')}`).catch(() => showToast('Call KDC+ support', 'info', supportPhone)) : showToast('Calling KDC+ support', 'info', supportPhone))}
             icon={<Phone className="h-[16px] w-[16px]" strokeWidth={2.2} />}
           >
             Call support
           </Button>
-          <Button
-            className="flex-1"
-            onClick={() => (LIVE ? setContact(true) : showToast('A support agent will join shortly', 'info'))}
-            icon={<MessageSquare className="h-[16px] w-[16px]" strokeWidth={2.2} />}
-          >
-            Chat support
-          </Button>
+          {signedIn && (
+            <Button
+              className="flex-1 !px-3"
+              onClick={() => (LIVE ? setContact(true) : showToast('A support agent will join shortly', 'info'))}
+              icon={<MessageSquare className="h-[16px] w-[16px]" strokeWidth={2.2} />}
+            >
+              Chat support
+            </Button>
+          )}
         </Div>
         <P className="mt-2.5 text-center text-caption text-ink-400">
-          {LIVE ? `Our team replies in My tickets, and lets you know by notification${supportEmail ? ` · ${supportEmail}` : ''}` : 'Available 24 × 7 · Average response under 2 minutes'}
+          {!signedIn ? supportEmail : LIVE ? `Our team replies in My tickets, and lets you know by notification${supportEmail ? ` · ${supportEmail}` : ''}` : 'Available 24 × 7 · Average response under 2 minutes'}
         </P>
       </StickyBar>
 
-      {LIVE && (
+      {LIVE && signedIn && (
         <SupportMessageSheet
           visible={contact}
           draft={text}
@@ -610,7 +647,7 @@ export function HelpScreen() {
 }
 
 /** Live: "Chat support" opens a support ticket (the team answers in the ticket and by notification). */
-function SupportMessageSheet({ visible, draft, bookingRef, onClose, onSent }: { visible: boolean; draft: string; bookingRef?: string; onClose: () => void; onSent?: (ticketId: string) => void }) {
+export function SupportMessageSheet({ visible, draft, bookingRef, onClose, onSent }: { visible: boolean; draft: string; bookingRef?: string; onClose: () => void; onSent?: (ticketId: string) => void }) {
   const categories = useQuery({ queryKey: ['ticket-categories'], queryFn: loadTicketCategories, enabled: visible })
   const [category, setCategory] = React.useState('Other')
   const [message, setMessage] = React.useState('')
@@ -684,6 +721,18 @@ export function SettingsScreen() {
   const settings = useSettings()
   const [confirm, setConfirm] = React.useState<'logout' | 'delete' | null>(null)
   const [deleting, setDeleting] = React.useState(false)
+  const [exporting, setExporting] = React.useState(false)
+  const exportData = async () => {
+    if (exporting) return
+    setExporting(true)
+    try {
+      await shareMyData()
+    } catch (e) {
+      showToast(errorMessage(e, 'Could not prepare your data. Please try again.'), 'critical')
+    } finally {
+      setExporting(false)
+    }
+  }
   /* Live: the code's length and resend wait, as the server sent them. */
   const [deletionCode, setDeletionCode] = React.useState<DeletionCodeSent | null>(null)
   const signOut = () => {
@@ -714,7 +763,14 @@ export function SettingsScreen() {
           <Group>
             <ListRow icon={<User className="h-[16px] w-[16px]" strokeWidth={2.1} />} title="Personal information" subtitle={patient.mobile} onClick={() => nav.navigate('profile-setup')} />
             <ListRow icon={<Users className="h-[16px] w-[16px]" strokeWidth={2.1} />} title="Family members" subtitle={plural(memberCount, 'profile')} onClick={() => nav.navigate('family')} />
-            <ListRow icon={<CreditCard className="h-[16px] w-[16px]" strokeWidth={2.1} />} title="Payment methods" subtitle={LIVE ? 'UPI, cards and payment history' : 'UPI and 2 cards'} last onClick={() => nav.navigate('payments')} />
+            <ListRow icon={<CreditCard className="h-[16px] w-[16px]" strokeWidth={2.1} />} title="Payment methods" subtitle={LIVE ? 'UPI, cards and payment history' : 'UPI and 2 cards'} onClick={() => nav.navigate('payments')} />
+            <ListRow
+              icon={<Download className="h-[16px] w-[16px]" strokeWidth={2.1} />}
+              title="Download my data"
+              subtitle={exporting ? 'Preparing your copy…' : 'Profile, family, addresses, bookings and orders'}
+              last
+              onClick={exportData}
+            />
           </Group>
         </Div>
 

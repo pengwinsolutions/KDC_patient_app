@@ -1,4 +1,4 @@
-import { currentStage, diagnosticRow, lastFailedAttempt, orderTestTitle, PHARMACY_STATUS_LABEL, pharmacyRow, returnReason, STAGE_INTERVAL_MS, stageState } from '../../src/domain/orderTracking'
+import { currentStage, diagnosticRow, isNotCollected, lastFailedAttempt, notCollectedReason, orderTestTitle, PHARMACY_STATUS_LABEL, pharmacyRow, returnReason, STAGE_INTERVAL_MS, stageState } from '../../src/domain/orderTracking'
 import { diagnosticOrders, pharmacyOrders } from '../../src/mock-data/mock'
 import type { PharmacyOrder } from '../../src/types'
 
@@ -85,6 +85,14 @@ describe('Wave 2 delivery statuses', () => {
 
   it('a cancelled order is unchanged', () => {
     expect(pharmacyRow({ ...base, status: 'cancelled', cancelled: true, statusLabel: 'Cancelled' }, name, 0)).toMatchObject({ status: 'Cancelled', tone: 'neutral', live: false })
+  })
+
+  it('a pickup order that wasn’t collected reads Not collected, with its reason', () => {
+    const o: PharmacyOrder = { ...base, status: 'cancelled', cancelled: true, pickup: true, statusLabel: 'Not collected', cancelReason: 'Not collected: the patient didn’t come (waited 3 days)' }
+    expect(pharmacyRow(o, name, 0)).toMatchObject({ status: 'Not collected', tone: 'neutral', live: false })
+    expect(isNotCollected(o)).toBe(true)
+    expect(isNotCollected({ ...o, cancelReason: 'Patient cancelled' })).toBe(false)
+    expect(notCollectedReason(o.cancelReason)).toBe('the patient didn’t come (waited 3 days)')
   })
 
   it('finds the latest failed attempt and the return reason', () => {

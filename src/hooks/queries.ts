@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { services } from '../services'
+import type { BannerPlacement } from '../services/content'
 import type { DoctorQuery } from '../domain/doctorSearch'
 import type { MedicineQuery, TestQuery } from '../domain/catalogue'
 import { LIVE } from '../services/config'
@@ -64,6 +65,16 @@ export const useHelpSearch = (text: string) => {
     placeholderData: keepPreviousData,
   })
 }
+
+/** Admin-published banners for a placement; a failed load just shows none. */
+export const useBanners = (placement: BannerPlacement) =>
+  useQuery({ queryKey: ['banners', placement], queryFn: () => services.content.banners(placement), staleTime: 5 * 60_000 })
+
+/** Admin-published articles for Help (the latest few). */
+export const useArticles = () => useQuery({ queryKey: ['articles'], queryFn: () => services.content.articles(), staleTime: 5 * 60_000 })
+
+export const useArticle = (slug: string | null) =>
+  useQuery({ queryKey: ['article', slug], queryFn: () => services.content.article(slug!), enabled: Boolean(slug) })
 
 /* ---------------------------------------------- Live catalogue details (pharmacy, diagnostics) */
 

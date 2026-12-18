@@ -57,6 +57,13 @@ export const isRxRejected = (order: Pick<PharmacyOrder, 'cancelled' | 'status' |
 /** The pharmacist's note on a rejected prescription, without the server's prefix. */
 export const rxRejectionNote = (reason: string | undefined) => (reason ?? '').replace(/^prescription not valid:?\s*/i, '').trim() || null
 
+/** A store-pickup order the patient never collected: the server cancels it with "Not collected: <why>". */
+export const isNotCollected = (order: Pick<PharmacyOrder, 'cancelled' | 'status' | 'cancelReason'>) =>
+  Boolean(order.cancelled && order.status !== 'returned' && /^not collected/i.test(order.cancelReason ?? ''))
+
+/** Why it wasn't collected, without the server's prefix. */
+export const notCollectedReason = (reason: string | undefined) => (reason ?? '').replace(/^not collected:?\s*/i, '').trim() || null
+
 /** Live: a prescription the pharmacist hasn't checked yet holds the order. */
 export const awaitsRxCheck = (order: Pick<PharmacyOrder, 'cancelled' | 'status' | 'rxRequired' | 'rxVerified'>) =>
   !order.cancelled && order.rxRequired === true && order.rxVerified === false && (order.status === 'placed' || order.status === 'pending_payment')
@@ -164,8 +171,8 @@ export const MAX_RETURN_PHOTOS = 5
 export const RETURN_NOTE_MIN = 3
 export const RETURN_NOTE_MAX = 500
 /**
- * The default return window (Settings → Healthcare → pharmacyMoney.returnWindowDays). The patient's views
- * don't carry the setting, so this only decides whether to offer the button; the server has the last word.
+ * The default return window; live builds pass the admin's (careRules.pharmacyReturnWindowDays). It only
+ * decides whether to offer the button; the server has the last word.
  */
 export const RETURN_WINDOW_DAYS = 7
 
@@ -223,6 +230,14 @@ export const RETURN_STATUS_LABEL: Record<ReturnStatus, string> = {
   refunded: 'Refunded',
   cancelled: 'Withdrawn',
 }
+/**
+ * The pharmacy closed an approved return because the packs never reached it: the server cancels it with
+ * "… Not received: <why>" as the decision note (a patient's own withdrawal has no note). The reason
+ * ('' without one), or null for any other return.
+ */
+export const returnNotReceived = (r: Pick<ReturnView, 'status' | 'decision'>): string | null =>
+  r.status === 'cancelled' ? (r.decision?.note?.match(/Not received:\s*([\s\S]*)$/)?.[1].trim().replace(/\.$/, '') ?? null) : null
+export const returnStatusLabel = (r: Pick<ReturnView, 'status' | 'decision'>) => (returnNotReceived(r) !== null ? 'Not received' : RETURN_STATUS_LABEL[r.status])
 export const RETURN_STATUS_TONE: Record<ReturnStatus, OrderRow['tone']> = { requested: 'brand', approved: 'brand', rejected: 'critical', received: 'brand', refunded: 'success', cancelled: 'neutral' }
 
 /** Still holding packs (rejected and withdrawn returns don't). */
@@ -277,6 +292,9 @@ const rs = (p: number) => `₹${paise(p).toLocaleString('en-IN', { maximumFracti
 /** Where a return stands, as the tracking timeline's steps. `when` formats a server timestamp. */
 export function returnSteps(r: ReturnView, when: (at: string) => string): { title: string; body?: string; time?: string; state: 'done' | 'active' | 'pending' | 'failed' }[] {
   const first = { title: 'Return requested', body: `${r.reasonLabel}${r.source === 'admin' ? ' · opened by KDC+ support' : ''}`, time: when(r.createdAt), state: 'done' as const }
+  const notReceived = returnNotReceived(r)
+  if (notReceived !== null)
+    return [first, { title: 'Closed: not received', body: `The medicines didn’t reach the pharmacy${notReceived ? ` (${notReceived})` : ''}. Nothing was refunded.`, time: r.decision?.at ? when(r.decision.at) : undefined, state: 'failed' }]
   if (r.status === 'cancelled') return [first, { title: 'Withdrawn', body: 'You withdrew this return.', time: r.decision?.at ? when(r.decision.at) : undefined, state: 'done' }]
   if (r.status === 'rejected')
     return [first, { title: 'Not accepted', body: r.decision?.note ? `The pharmacy said: “${r.decision.note}”` : 'The pharmacy didn’t accept this return.', time: r.decision?.at ? when(r.decision.at) : undefined, state: 'failed' }]

@@ -111,6 +111,19 @@ test('a dropped call is reported once, shown as reconnecting, and reported again
   expect(mockReportConnection).toHaveBeenLastCalledWith('KDC-AP-1', 'dropped')
 })
 
+test('a connection lost for good says so and offers Rejoin', async () => {
+  const onRejoin = jest.fn()
+  const { r } = await call({ onRejoin })
+  await run(joinRoom)
+  await run(() => emitRoom('onRoomStateChanged', { roomState: 'RECONNECTING' }))
+  await expect(press(r.root, 'Rejoin')).rejects.toThrow(/No pressable/)
+  await run(() => emitRoom('onRoomStateChanged', { roomState: 'FAILED' }))
+  expect(textOf(r.root)).toContain('Connection lost')
+  expect(textOf(r.root)).not.toContain('Reconnecting')
+  await press(r.root, 'Rejoin')
+  expect(onRejoin).toHaveBeenCalledTimes(1)
+})
+
 test('a weak network shows on the badge', async () => {
   const { r } = await call()
   await run(joinRoom)

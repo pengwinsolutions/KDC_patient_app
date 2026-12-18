@@ -53,6 +53,30 @@ const booking = (patch: Partial<ApiLabBooking> = {}): ApiLabBooking => ({
   ...patch,
 })
 
+describe('what the patient sees of the person and the cash', () => {
+  it('cash for a person added at the door shows beside the bill', async () => {
+    const show = async (cashDueCollected: boolean, cashDueOutstanding?: string) => {
+      const o = toDiagnosticOrder(booking({ bill: { ...booking().bill, cashDue: '250.00', cashDueCollected, cashDueOutstanding } }))
+      useOrders.setState({ diagnostics: [o] })
+      nav.params = { id: o.id }
+      const text = textOf((await render(<DiagnosticTrackingScreen />)).root)
+      await cleanup()
+      return text
+    }
+    expect(await show(false)).toMatch(/Added at the visit\s+₹250\s+Pay the technician/)
+    // Part of it was paid before another person was added.
+    expect(await show(false, '100.00')).toMatch(/Pay the technician ₹100/)
+    expect(await show(true)).toMatch(/Added at the visit\s+₹250\s+Paid at collection/)
+  })
+
+  it('a report keeps the name of the person tested; an older server sends none', () => {
+    const { toReport } = require('../../src/services/live/reports') as typeof import('../../src/services/live/reports')
+    const row = { code: 'R1', name: 'CBC', category: 'blood' as const, status: 'ready' as const, lab: 'City Lab', memberId: null, collectedAt: null, reportedAt: null, flagged: 0, params: 1, pages: 1 }
+    expect(toReport({ ...row, person: 'Asha Rao' }).person).toBe('Asha Rao')
+    expect(toReport(row).person).toBeUndefined()
+  })
+})
+
 describe('toDiagnosticOrder', () => {
   it('keeps the server bill, payment state and refund', () => {
     const o = toDiagnosticOrder(booking({ status: 'cancelled', paymentStatus: 'refunded', cancellation: { reason: 'x', at: '2026-12-08T06:00:00.000Z', refundAmount: '315.00' } }))

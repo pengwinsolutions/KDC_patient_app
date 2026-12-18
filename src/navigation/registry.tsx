@@ -15,6 +15,7 @@ import * as States from '../screens/states'
 import * as Mem from '../screens/membership'
 import * as Support from '../screens/support'
 import * as Legal from '../screens/legal'
+import * as Assistant from '../screens/assistant'
 
 import type { ScreenDef, Section, Flow } from './types'
 export type { ScreenDef, Section, StatusTone } from './types'
@@ -124,6 +125,7 @@ export const SCREENS: ScreenDef[] = [
   { id: 'payments', code: '52', title: 'Payment History', section: 'profile', Component: Prof.PaymentsScreen, note: 'All three revenue streams in one ledger.' },
   { id: 'help', code: '53', title: 'Help & Support', section: 'profile', Component: Prof.HelpScreen, note: 'Self-serve topics first, human contact always visible.' },
   { id: 'support-tickets', code: '53a', title: 'My Tickets', section: 'profile', Component: Support.SupportTicketsScreen, note: 'Live: the patient’s support tickets, open and resolved.' },
+  { id: 'assistant', code: '53c', title: 'KDC+ Assistant', section: 'profile', Component: Assistant.AssistantScreen, note: 'AI chat for app and general health questions; support one tap away.' },
   { id: 'support-ticket', code: '53b', title: 'Support Ticket', section: 'profile', Component: Support.SupportTicketScreen, note: 'Live: one ticket’s thread, with replies from KDC+ Support.' },
   { id: 'settings', code: '54', title: 'Settings', section: 'profile', Component: Prof.SettingsScreen, note: 'Account, privacy, security and legal.' },
   { id: 'legal', code: '54a', title: 'Legal Page', section: 'profile', Component: Legal.LegalScreen, note: 'Live: Terms, Privacy and Refund policy as published in the admin panel.' },
