@@ -13,7 +13,7 @@ import { Avatar, Card, Group, ListRow, SectionHeader, Segmented, MetaChip, Filte
 import { Modal, SheetModal, StateBlock } from '../components/ui/Feedback'
 import { NotificationCard, AddressCard, PaymentRow } from '../components/cards/index'
 import { AddressFormSheet } from '../components/forms/Sheets'
-import { ConsentsSheet, DataSharingSheet, NomineeSheet } from '../components/forms/PrivacySheets'
+import { ConsentsSheet, DataSharingSheet, IdentityCheckSheet, NomineeSheet } from '../components/forms/PrivacySheets'
 import { Logo } from '../components/ui/Logo'
 import { rupee } from '../domain/money'
 import { useNav } from '../navigation/navigation'
@@ -723,7 +723,7 @@ export function SettingsScreen() {
   const [confirm, setConfirm] = React.useState<'logout' | 'delete' | null>(null)
   const [deleting, setDeleting] = React.useState(false)
   const [exporting, setExporting] = React.useState(false)
-  const [sheet, setSheet] = React.useState<'sharing' | 'nominee' | 'consents' | null>(null)
+  const [sheet, setSheet] = React.useState<'sharing' | 'nominee' | 'identity' | 'consents' | null>(null)
   const exportData = async () => {
     if (exporting) return
     setExporting(true)
@@ -798,6 +798,7 @@ export function SettingsScreen() {
             <Group>
               <ListRow icon={<ShieldCheck className="h-[16px] w-[16px]" strokeWidth={2.1} />} title="Data sharing" subtitle="Doctors who can see your records" onClick={() => setSheet('sharing')} />
               <ListRow icon={<Users className="h-[16px] w-[16px]" strokeWidth={2.1} />} title="Nominee" subtitle="Who can act for you on your data" onClick={() => setSheet('nominee')} />
+              <ListRow icon={<User className="h-[16px] w-[16px]" strokeWidth={2.1} />} title="Verify your ID" subtitle="Needed when you consent for a child" onClick={() => setSheet('identity')} />
               <ListRow icon={<FileCheck className="h-[16px] w-[16px]" strokeWidth={2.1} />} title="Your consents" subtitle="What you agreed to, and when" last onClick={() => setSheet('consents')} />
             </Group>
           </Div>
@@ -854,7 +855,7 @@ export function SettingsScreen() {
             confirm === 'logout'
               ? 'You will need your mobile number and a new code to sign in again.'
               : LIVE
-                ? 'This permanently erases your profile, family members, medical records and uploaded files from KDC+. We will send a code to confirm. It cannot be undone.'
+                ? 'This permanently erases your profile, family members, medical records and uploaded files from KDC+. Records the law requires us to keep stay for a limited time. We will send a code to confirm. It cannot be undone.'
                 : 'This permanently removes your records from this device. It cannot be undone.'
           }
           actions={
@@ -872,6 +873,7 @@ export function SettingsScreen() {
 
       {LIVE && sheet === 'sharing' && <DataSharingSheet memberId={patient.id} onClose={() => setSheet(null)} />}
       {LIVE && sheet === 'nominee' && <NomineeSheet onClose={() => setSheet(null)} />}
+      {LIVE && sheet === 'identity' && <IdentityCheckSheet onClose={() => setSheet(null)} />}
       {LIVE && sheet === 'consents' && <ConsentsSheet onClose={() => setSheet(null)} />}
 
       {LIVE && (

@@ -1,7 +1,8 @@
 /**
  * Live privacy controls from Settings: which doctors can see the patient's records (revoke any of
  * them: DELETE patient/record-access/:id), the signed-in devices (sign one out: DELETE
- * me/sessions/:id), the nominee (patient/me/nominee) and the consents given (patient/me/consents).
+ * me/sessions/:id), the nominee (patient/me/nominee), the consents given (patient/me/consents) and the
+ * guardian's ID check (patient/me/identity-check).
  */
 import React from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -9,9 +10,13 @@ import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { Div, P, Span } from '../primitives/index'
 import { Button } from '../ui/Button'
-import { SheetModal, StateBlock } from '../ui/Feedback'
-import { FileCheck, Lock, ShieldCheck, Users } from '../primitives/icons'
-import { api } from '../../services/live/http'
+import { Banner, SheetModal, StateBlock } from '../ui/Feedback'
+import { FilterChip } from '../ui/Display'
+import { Field } from '../ui/Inputs'
+import { Camera, FileCheck, Image as ImageIcon, Lock, ShieldCheck, Users } from '../primitives/icons'
+import { services } from '../../services'
+import type { PickedFile, PickResult } from '../../services/documents'
+import { api, upload } from '../../services/live/http'
 import { atToDay } from '../../services/live/map'
 import { errorMessage, ServiceError } from '../../services/errors'
 import { formatMobile, nomineeSchema, normalizeMobile, type NomineeForm } from '../../validation/schemas'
@@ -266,6 +271,109 @@ export function ConsentsSheet({ onClose }: { onClose: () => void }) {
               <P className="text-caption text-ink-500">{[`Given ${atToDay(c.givenAt)}`, c.noticeVersion ? `Notice version ${c.noticeVersion}` : null].filter(Boolean).join(' · ')}</P>
             </Div>
           ))}
+        </Div>
+      )}
+    </SheetModal>
+  )
+}
+
+export interface IdentityCheck {
+  status: 'none' | 'pending' | 'approved' | 'rejected'
+  rejectReason: string | null
+  /** There's a child in the family and no approved check. */
+  needed: boolean
+}
+
+const ID_DOCUMENTS = [
+  { id: 'aadhaar_masked', label: 'Aadhaar (first 8 digits hidden)' },
+  { id: 'pan', label: 'PAN card' },
+  { id: 'passport', label: 'Passport' },
+  { id: 'driving_licence', label: 'Driving licence' },
+  { id: 'voter_id', label: 'Voter ID' },
+]
+
+export const useIdentityCheck = (enabled = true) =>
+  useQuery({ queryKey: ['identity-check'], queryFn: () => api.get<IdentityCheck>('patient/me/identity-check'), enabled })
+
+/** The ID that shows the person consenting for a child is an adult: its status, and sending one. */
+export function IdentityCheckSheet({ onClose }: { onClose: () => void }) {
+  const client = useQueryClient()
+  const check = useIdentityCheck()
+  const [document, setDocument] = React.useState('')
+  const [file, setFile] = React.useState<PickedFile | null>(null)
+  const [sending, setSending] = React.useState(false)
+  const status = check.data?.status
+  const asking = status === 'none' || status === 'rejected'
+
+  // shortcut: photos only, the app has no PDF picker; offer PDF here (the server takes it) once one is installed.
+  const pick = async (from: () => Promise<PickResult>) => {
+    const result = await from()
+    if (result.status === 'denied') showToast('Allow camera and photo access in Settings', 'caution')
+    else if (result.status === 'error') showToast(result.message, 'critical')
+    else if (result.status === 'picked') setFile(result.file)
+  }
+  const submit = async () => {
+    if (!document || !file || sending) return
+    setSending(true)
+    try {
+      const { id } = await upload('identity_document', file)
+      client.setQueryData(['identity-check'], await api.post<IdentityCheck>('patient/me/identity-check', { document, fileId: id }))
+      showToast('ID sent', 'success')
+    } catch (e) {
+      showToast(errorMessage(e, 'We could not send your ID. Please try again.'), 'critical')
+      // 409: it was already sent or verified, e.g. from another phone.
+      if (e instanceof ServiceError && e.code === 'conflict') void check.refetch()
+    } finally {
+      setSending(false)
+    }
+  }
+
+  return (
+    <SheetModal
+      visible
+      onClose={sending ? undefined : onClose}
+      title="Verify your ID"
+      subtitle="We check that the person consenting for a child is an adult. Send a photo of one ID. We delete it as soon as it is checked."
+      footer={asking ? <Button loading={sending} disabled={!document || !file} onClick={() => void submit()}>Send for checking</Button> : undefined}
+    >
+      {check.isPending ? (
+        <P className="py-4 text-body-sm text-ink-500">Loading…</P>
+      ) : check.isError ? (
+        <StateBlock compact icon={<ShieldCheck className="h-[24px] w-[24px]" strokeWidth={1.9} />} title="Couldn’t load your ID check" body={errorMessage(check.error)} primary={<Button variant="secondary" onClick={() => void check.refetch()}>Try again</Button>} />
+      ) : status === 'pending' ? (
+        <StateBlock compact icon={<ShieldCheck className="h-[24px] w-[24px]" strokeWidth={1.9} />} title="Your ID is being checked" body="We will notify you when it is done." />
+      ) : status === 'approved' ? (
+        <StateBlock compact icon={<ShieldCheck className="h-[24px] w-[24px]" strokeWidth={1.9} />} title="Your ID is verified" />
+      ) : (
+        <Div className="gap-4 pb-2">
+          {status === 'rejected' ? (
+            <Banner tone="critical" title="Your ID was not accepted" body={check.data.rejectReason ?? undefined} />
+          ) : (
+            <P className="text-body-sm text-ink-500">You have not sent an ID yet.</P>
+          )}
+          <Field label="Document" required>
+            <Div className="flex-row flex-wrap gap-2">
+              {ID_DOCUMENTS.map((d) => (
+                <FilterChip key={d.id} active={document === d.id} onClick={() => !sending && setDocument(d.id)}>
+                  {d.label}
+                </FilterChip>
+              ))}
+            </Div>
+          </Field>
+          <Field label="Photo of the ID" required hint={file ? `${file.name} · ${file.size}` : undefined}>
+            <Div className="flex-row gap-2.5">
+              <Div className="flex-1">
+                <Button variant="tertiary" size="sm" disabled={sending} icon={<Camera className="h-[15px] w-[15px] text-ink-700" strokeWidth={2.2} />} onClick={() => void pick(services.documents.pickFromCamera)}>
+                  Take a photo
+                </Button>
+              </Div>
+              <Div className="flex-1">
+                <Button variant="tertiary" size="sm" disabled={sending} icon={<ImageIcon className="h-[15px] w-[15px] text-ink-700" strokeWidth={2.2} />} onClick={() => void pick(services.documents.pickFromGallery)}>
+                  From gallery
+                </Button>
+              </Div>
+            </Div>
+          </Field>
         </Div>
       )}
     </SheetModal>

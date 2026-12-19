@@ -22,6 +22,7 @@ import { Screen, DEVICE } from '../components/ui/Screen'
 import { ScreenHeader, LargeHeader, HScroll } from '../components/ui/Nav'
 import { Button, IconButton, StickyBar } from '../components/ui/Button'
 import { Checkbox, Field } from '../components/ui/Inputs'
+import { IdentityCheckSheet, useIdentityCheck } from '../components/forms/PrivacySheets'
 import { BLOOD_GROUPS, ChoiceChips, FormDate, FormInput, FormSelect } from '../components/forms/Fields'
 import {
   Avatar,
@@ -546,6 +547,8 @@ export function TimelineScreen() {
 export function FamilyScreen() {
   const nav = useNav()
   const members = useFamily((s) => s.members)
+  const check = useIdentityCheck(LIVE).data
+  const [verifying, setVerifying] = React.useState(false)
   return (
     <Screen background="bg-canvas" padBottom={false}>
       <LargeHeader title="Family members" subtitle="Manage care for everyone in your household." />
@@ -577,7 +580,10 @@ export function FamilyScreen() {
           ))}
         </Div>
 
-        <Div className="mt-5">
+        <Div className="mt-5 gap-2.5">
+          {check?.needed && check.status !== 'pending' && (
+            <Banner title="Verify your ID" body="We check that the person consenting for a child is an adult." action="Send your ID" onAction={() => setVerifying(true)} />
+          )}
           <Banner
             tone="brand"
             icon={<Lock className="h-[16px] w-[16px]" strokeWidth={2.2} />}
@@ -592,6 +598,8 @@ export function FamilyScreen() {
           Add Family Member
         </Button>
       </StickyBar>
+
+      {verifying && <IdentityCheckSheet onClose={() => setVerifying(false)} />}
     </Screen>
   )
 }
@@ -602,6 +610,7 @@ const RELATIONS = ['Spouse', 'Son', 'Daughter', 'Mother', 'Father', 'Other']
 
 export function AddFamilyScreen() {
   const nav = useNav()
+  const client = useQueryClient()
   const members = useFamily((s) => s.members)
   const existing = members.find((m) => m.id === nav.params.id && !m.primary)
   const family = useFamily.getState()
@@ -642,6 +651,7 @@ export function AddFamilyScreen() {
       showToast(errorMessage(e, 'Could not save the family member. Please try again.'), 'critical')
       return
     }
+    void client.invalidateQueries({ queryKey: ['identity-check'] })
     showToast(existing ? 'Family member updated' : 'Family member added')
     nav.navigate('family', { replace: true })
   })
@@ -656,6 +666,7 @@ export function AddFamilyScreen() {
       showToast(errorMessage(e, 'Could not remove the family member.'), 'critical')
       return
     }
+    void client.invalidateQueries({ queryKey: ['identity-check'] })
     showToast('Family member removed')
     nav.navigate('family', { replace: true })
   }
