@@ -3,6 +3,7 @@ package com.kdcplus.patient
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
+import android.view.WindowManager
 import com.facebook.react.ReactActivity
 import com.facebook.react.ReactActivityDelegate
 import com.facebook.react.defaults.DefaultNewArchitectureEntryPoint.fabricEnabled
@@ -18,6 +19,8 @@ class MainActivity : ReactActivity() {
    */
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(null)
+    // Release: health details stay out of screenshots, screen recordings and the recent-apps preview.
+    if (!BuildConfig.DEBUG) window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
     // Edge to edge: the app draws its own bar behind the system navigation bar. Some phones
     // (e.g. iQOO/vivo in gesture mode) otherwise paint an opaque black strip taller than the inset
     // they report, covering the bottom of the tab bar.

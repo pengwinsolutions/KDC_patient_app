@@ -1,3 +1,4 @@
+import { PermissionsAndroid, Platform } from 'react-native'
 import { launchCamera, launchImageLibrary, type ImagePickerResponse } from 'react-native-image-picker'
 import { delay } from './latency'
 
@@ -51,8 +52,17 @@ const PICK_OPTIONS = { mediaType: 'photo', quality: 0.7, selectionLimit: 1 } as 
 const UPLOAD_STEP_MS = 120
 const UPLOAD_STEPS = 10
 
+/** The app declares CAMERA (for calls), so Android refuses to open the camera until it is granted. iOS asks by itself. */
+async function pickFromCamera(): Promise<PickResult> {
+  if (Platform.OS === 'android') {
+    const r = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.CAMERA)
+    if (r !== PermissionsAndroid.RESULTS.GRANTED) return { status: 'denied' }
+  }
+  return resultFromPicker(await launchCamera(PICK_OPTIONS))
+}
+
 export const mockDocumentsService: DocumentsService = {
-  pickFromCamera: async () => resultFromPicker(await launchCamera(PICK_OPTIONS)),
+  pickFromCamera,
   pickFromGallery: async () => resultFromPicker(await launchImageLibrary(PICK_OPTIONS)),
   pickPdf: () => delay({ status: 'picked', file: { name: 'prescription_scan.pdf', size: '840 KB', kind: 'pdf' } }),
   upload: async (_file, onProgress) => {
