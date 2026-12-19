@@ -48,7 +48,7 @@ import {
   KeyValue,
   FilterChip,
 } from '../components/ui/Display'
-import { Banner, Modal, SheetModal, Skeleton, Timeline, type TimelineStep } from '../components/ui/Feedback'
+import { Banner, Modal, SheetModal, Skeleton, StateBlock, Timeline, type TimelineStep } from '../components/ui/Feedback'
 import { SlotGroup, DateStrip } from '../components/ui/Scheduling'
 import { TestCard, LabCard, AddressCard } from '../components/cards/index'
 import { ReportPage, PAGE_W, PAGE_H } from '../components/ui/ReportPage'
@@ -140,21 +140,38 @@ const healthPackages = (tests: LabTest[]) => {
 export function DiagnosticsHomeScreen() {
   const nav = useNav()
   const labTests = useCatalog((s) => s.labTests)
-  const testCategories = useCatalog((s) => s.testCategories)
+  const allCategories = useCatalog((s) => s.testCategories)
+  // Live: a category with no tests yet would open an empty list, so it isn't shown.
+  const testCategories = allCategories.filter((c) => !LIVE || c.tests > 0)
+  const noTests = LIVE && allCategories.length > 0 && !testCategories.length && !labTests.length
+  const hasPackages = labTests.some((t) => t.category === 'Full Body Checkup')
   const actions = useTestActions()
+  React.useEffect(() => {
+    if (LIVE) void syncOne('commerce-catalog').catch(() => undefined)
+  }, [])
   return (
-    <Screen background="bg-canvas" padBottom={false}>
+    <Screen background="bg-canvas" padBottom={false} onRefresh={LIVE ? () => syncOne('commerce-catalog') : undefined}>
       <Div className="pb-[112px]">
         <Div className="bg-white px-5 pb-4" style={{ marginTop: -DEVICE.safeTop, paddingTop: DEVICE.safeTop }}>
           <P className="pt-3 text-title-lg text-ink-900">Diagnostics made simple</P>
           <P className="mt-1 text-body text-ink-500">NABL-accredited labs, sample collected at home.</P>
-          <Div className="mt-4">
+          {!noTests && <Div className="mt-4">
             <SearchInput placeholder="Search tests" readOnly onClick={() => nav.navigate('test-search', { params: { q: '' } })} />
-          </Div>
+          </Div>}
         </Div>
 
+        {noTests && (
+          <Div className="px-5 pt-10">
+            <StateBlock
+              icon={<FlaskConical className="h-[30px] w-[30px]" strokeWidth={1.9} />}
+              title="Lab tests are on their way"
+              body="Our partner labs are adding their tests. Please check again soon."
+            />
+          </Div>
+        )}
+
         {/* Home collection promo */}
-        <Div className="px-5 pt-4">
+        {!noTests && <Div className="px-5 pt-4">
           <Btn
             onPress={() => (LIVE ? nav.navigate('test-search', { params: { q: '' } }) : nav.navigate('collection-method'))}
             className="tap relative w-full overflow-hidden rounded-card text-left shadow-card"
@@ -174,10 +191,10 @@ export function DiagnosticsHomeScreen() {
               </P>
             </Div>
           </Btn>
-        </Div>
+        </Div>}
 
         {/* Categories */}
-        <Div className="pt-6">
+        {testCategories.length > 0 && <Div className="pt-6">
           <SectionHeader title="Popular categories" className="pb-3" />
           <Div className=" grid-cols-4 gap-2.5 px-5">
             {testCategories.map((c) => {
@@ -196,7 +213,7 @@ export function DiagnosticsHomeScreen() {
               )
             })}
           </Div>
-        </Div>
+        </Div>}
 
         {/* Health packages (and frequently booked, below): hidden while the catalogue is empty */}
         {labTests.length > 0 && <Div className="pt-6">
@@ -204,7 +221,7 @@ export function DiagnosticsHomeScreen() {
             title="Health packages"
             subtitle="Comprehensive screening"
             action="See all"
-            onAction={() => nav.navigate('test-search', { params: { q: '', category: 'Full Body Checkup' } })}
+            onAction={() => nav.navigate('test-search', { params: { q: '', ...(hasPackages ? { category: 'Full Body Checkup' } : {}) } })}
             className="pb-3"
           />
           <HScroll>
@@ -299,7 +316,7 @@ export function TestSearchScreen() {
       </Div>
 
       <Div className="px-5 pb-[40px] pt-4">
-        <P className="mb-2.5 text-caption text-ink-400">{plural(found.length, 'test')} found</P>
+        {found.length > 0 && <P className="mb-2.5 text-caption text-ink-400">{plural(found.length, 'test')} found</P>}
         <Div className="gap-2.5">
           {result.isPending ? (
             [0, 1, 2].map((i) => <Skeleton key={i} className="h-[150px] w-full" rounded={20} />)
@@ -307,8 +324,24 @@ export function TestSearchScreen() {
             found.map((t) => <TestCard key={t.id} test={t} {...actions(t)} />)
           ) : result.isError ? (
             <ApiErrorBody error={result.error} onRetry={() => void result.refetch()} />
-          ) : (
+          ) : text?.trim() ? (
             <NoResultsBody body="We couldn’t find that test. Check the spelling or browse the categories." />
+          ) : (
+            // Nothing searched and still nothing listed: the catalogue (or this category/filter) is empty, not a typo.
+            <Div className="pt-6">
+              <StateBlock
+                icon={<FlaskConical className="h-[30px] w-[30px]" strokeWidth={1.9} />}
+                title={filter !== 'All' ? 'No tests match this filter' : category ? `No ${category} tests yet` : 'Lab tests are on their way'}
+                body={filter !== 'All' ? 'Clear the filter to see more tests.' : category ? 'Our partner labs haven’t added any here yet. See the other tests instead.' : 'Our partner labs are adding their tests. Please check again soon.'}
+              />
+              {(filter !== 'All' || category) && (
+                <Div className="mt-5">
+                  <Button variant="secondary" onClick={() => (filter !== 'All' ? setFilter('All') : nav.navigate('test-search', { replace: true, params: { q: '' } }))}>
+                    {filter !== 'All' ? 'Clear filter' : 'See all tests'}
+                  </Button>
+                </Div>
+              )}
+            </Div>
           )}
         </Div>
       </Div>
