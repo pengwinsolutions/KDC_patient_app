@@ -41,3 +41,6 @@ export function ageFromDob(dob: string, now = new Date()): number {
     now.getMonth() > monthIndex || (now.getMonth() === monthIndex && now.getDate() >= Number(day))
   return now.getFullYear() - Number(year) - (hadBirthday ? 0 : 1)
 }
+
+/** Under 18: can't hold an account, and a parent or guardian consents for them. */
+export const isMinor = (dob: string, now = new Date()) => ageFromDob(dob, now) < 18

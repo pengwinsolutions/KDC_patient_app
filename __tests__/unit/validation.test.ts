@@ -11,6 +11,7 @@ import {
   profileSchema,
   upiSchema,
 } from '../../src/validation/schemas'
+import { isMinor } from '../../src/store/profile'
 
 const errorOf = (r: { success: boolean; error?: { issues: { message: string }[] } }) =>
   r.success ? null : r.error?.issues[0].message
@@ -79,16 +80,29 @@ describe('profile', () => {
     expect(profileSchema.safeParse({ ...valid, dob: '' }).success).toBe(false)
   })
 
+  it('is for people aged 18 or over', () => {
+    expect(errorOf(profileSchema.safeParse({ ...valid, dob: `1 Jan ${new Date().getFullYear() - 10}` }))).toBe('KDC+ accounts are for people aged 18 or over. A parent or guardian can add you to theirs.')
+  })
+
   it('rejects digits in a name', () => {
     expect(profileSchema.safeParse({ ...valid, name: 'A1' }).success).toBe(false)
   })
 })
 
 describe('family member', () => {
-  const valid = { name: 'Priya S', relation: 'Spouse', dob: '02 Jun 1994', gender: 'Female', blood: '', mobile: '' }
+  const valid = { name: 'Priya S', relation: 'Spouse', dob: '02 Jun 1994', gender: 'Female', blood: '', mobile: '', guardianConsent: false }
 
   it('allows an empty optional mobile', () => {
     expect(familySchema.safeParse(valid).success).toBe(true)
+  })
+
+  it('needs a guardian’s consent for a child, until the 18th birthday', () => {
+    const child = { ...valid, dob: `1 Jan ${new Date().getFullYear() - 10}` }
+    expect(familySchema.safeParse(child).error?.issues[0]).toMatchObject({ path: ['guardianConsent'] })
+    expect(familySchema.safeParse({ ...child, guardianConsent: true }).success).toBe(true)
+    const today = new Date(2026, 11, 19)
+    expect(isMinor('20 Dec 2008', today)).toBe(true)
+    expect(isMinor('19 Dec 2008', today)).toBe(false)
   })
 
   it('rejects a partial mobile', () => {

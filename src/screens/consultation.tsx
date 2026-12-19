@@ -417,7 +417,7 @@ function DemoWaitingRoom() {
         <Div className="mt-4 flex-row items-start gap-2.5 rounded-tile bg-brand-50 p-3.5">
           <ShieldCheck className="mt-[1px] h-[16px] w-[16px] shrink-0 text-brand-600" strokeWidth={2.2} />
           <P className="text-body-sm leading-[19px] text-brand-700">
-            This consultation is end-to-end encrypted. It is never recorded without your explicit consent.
+            This consultation is private and encrypted. It is never recorded without your explicit consent.
           </P>
         </Div>
       </Div>
@@ -477,7 +477,7 @@ export function VideoCallScreen() {
 
           <Div className="mt-3 inline-flex flex-row items-center gap-1.5 rounded-chip bg-vital-600/22 px-2.5 py-1.5 ring-1 ring-inset  ring-vital-500/30 ">
             <ShieldCheck className="h-[12px] w-[12px] text-vital-400" strokeWidth={2.6} />
-            <Span className="text-[10.5px] font-semibold text-vital-100">End-to-end encrypted</Span>
+            <Span className="text-[10.5px] font-semibold text-vital-100">Encrypted</Span>
           </Div>
         </Div>
 

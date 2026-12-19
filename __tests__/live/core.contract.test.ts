@@ -19,7 +19,7 @@ liveSuite('the patient app on the live backend: session', () => {
     expect(await secure.loadRefreshToken()).toBeTruthy()
     if (!view.profileCompleted) {
       expect(useSession.getState().profileComplete).toBe(false)
-      await me.saveProfile({ name: 'Priya Sharma', dob: '14 Mar 1991', gender: 'Female', email: '', bloodGroup: 'B+' }, true)
+      await me.saveProfile({ name: 'Priya Sharma', dob: '14 Mar 1991', gender: 'Female', email: '', bloodGroup: 'B+' }, (await me.loadConsentNotice()).version)
     }
     expect(useSession.getState().profileComplete).toBe(true)
     const p = useProfile.getState().profile

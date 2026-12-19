@@ -42,6 +42,8 @@ export interface FamilyMember {
   primary?: boolean
   records: number
   mobile?: string
+  /** When a parent or guardian consented for this child; unset until they do. */
+  guardianConsentAt?: string | null
 }
 
 export interface MedicalInfo {

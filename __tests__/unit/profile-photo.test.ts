@@ -12,7 +12,7 @@ const form = { name: 'Jay', dob: '2000-01-01', gender: 'Male', email: '', bloodG
 it('uploads a picked photo as an avatar and saves it with the profile', async () => {
   upload.mockResolvedValue({ id: 77 })
   patch.mockResolvedValue({ ...me, photoFileId: 77 })
-  const saved = await saveProfile(form, false, { name: 'me.jpg', uri: 'file:///me.jpg', kind: 'image' } as never)
+  const saved = await saveProfile(form, null, { name: 'me.jpg', uri: 'file:///me.jpg', kind: 'image' } as never)
   expect(upload).toHaveBeenCalledWith('avatar', expect.objectContaining({ uri: 'file:///me.jpg' }))
   expect(patch.mock.calls[0][1]).toMatchObject({ photoFileId: 77 })
   expect(saved.photo).toBe('file:///me.jpg')

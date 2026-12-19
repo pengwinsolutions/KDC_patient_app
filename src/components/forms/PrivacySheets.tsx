@@ -1,17 +1,22 @@
 /**
  * Live privacy controls from Settings: which doctors can see the patient's records (revoke any of
- * them: DELETE patient/record-access/:id), and the signed-in devices (sign one out: DELETE
- * me/sessions/:id).
+ * them: DELETE patient/record-access/:id), the signed-in devices (sign one out: DELETE
+ * me/sessions/:id), the nominee (patient/me/nominee) and the consents given (patient/me/consents).
  */
 import React from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useForm } from 'react-hook-form'
+import { zodResolver } from '@hookform/resolvers/zod'
 import { Div, P, Span } from '../primitives/index'
 import { Button } from '../ui/Button'
 import { SheetModal, StateBlock } from '../ui/Feedback'
-import { Lock, ShieldCheck } from '../primitives/icons'
+import { FileCheck, Lock, ShieldCheck, Users } from '../primitives/icons'
 import { api } from '../../services/live/http'
 import { atToDay } from '../../services/live/map'
-import { errorMessage } from '../../services/errors'
+import { errorMessage, ServiceError } from '../../services/errors'
+import { formatMobile, nomineeSchema, normalizeMobile, type NomineeForm } from '../../validation/schemas'
+import { FormInput } from './Fields'
+import { useFamily } from '../../store/family'
 import { showToast } from '../../store/toast'
 
 export interface AccessGrant {
@@ -21,20 +26,29 @@ export interface AccessGrant {
   doctor: { name: string; specialty?: string | null }
 }
 
-/** The doctors with access now, each with Revoke. */
+/** The doctors with access now to the patient's or a family member's records, each with Revoke. */
 export function DataSharingSheet({ memberId, onClose }: { memberId: string; onClose: () => void }) {
+  const members = useFamily((s) => s.members)
+  // The family list has the account holder first; until it loads, show at least theirs.
+  const people = members.length ? members : [{ id: memberId, name: '', primary: true }]
   const access = useQuery({
-    queryKey: ['record-access', memberId],
-    queryFn: () => api.get<{ grants: AccessGrant[] }>(`patient/members/${memberId}/record-access`),
+    queryKey: ['record-access', ...people.map((m) => m.id)],
+    queryFn: () =>
+      Promise.all(
+        people.map(async (m) => {
+          const { grants } = await api.get<{ grants: AccessGrant[] }>(`patient/members/${m.id}/record-access`)
+          return grants.filter((g) => g.active).map((g) => ({ ...g, whose: m.primary ? 'Your records' : `${m.name}’s records` }))
+        }),
+      ),
   })
   const [busy, setBusy] = React.useState<number | null>(null)
-  const grants = (access.data?.grants ?? []).filter((g) => g.active)
-  const revoke = async (g: AccessGrant) => {
+  const grants = (access.data ?? []).flat()
+  const revoke = async (g: AccessGrant & { whose: string }) => {
     if (busy !== null) return
     setBusy(g.id)
     try {
       await api.del(`patient/record-access/${g.id}`)
-      showToast('Access revoked', 'success', `${g.doctor.name} can no longer see your records`)
+      showToast('Access revoked', 'success', `${g.doctor.name} can no longer see ${g.whose.replace(/^Your/, 'your')}`)
       await access.refetch()
     } catch (e) {
       showToast(errorMessage(e, 'We could not revoke access. Please try again.'), 'critical')
@@ -57,7 +71,7 @@ export function DataSharingSheet({ memberId, onClose }: { memberId: string; onCl
               <Div className="min-w-0 flex-1">
                 <P className="truncate text-body font-semibold text-ink-900">{g.doctor.name}</P>
                 <P className="truncate text-caption text-ink-500">
-                  {[g.doctor.specialty, g.expiresAt ? `Access until ${atToDay(g.expiresAt)}` : null].filter(Boolean).join(' · ')}
+                  {[g.whose, g.doctor.specialty, g.expiresAt ? `Access until ${atToDay(g.expiresAt)}` : null].filter(Boolean).join(' · ')}
                 </P>
               </Div>
               <Button variant="tertiary" className="!w-auto !text-critical-600" loading={busy === g.id} onClick={() => void revoke(g)}>
@@ -120,6 +134,136 @@ export function DevicesSheet({ onClose }: { onClose: () => void }) {
                   Sign out
                 </Button>
               )}
+            </Div>
+          ))}
+        </Div>
+      )}
+    </SheetModal>
+  )
+}
+
+export interface Nominee {
+  name: string
+  relation: string
+  mobile: string
+  email: string | null
+  updatedAt: string
+}
+
+const NO_NOMINEE: NomineeForm = { name: '', relation: '', mobile: '', email: '' }
+
+/** The person who can act on the patient's data rights: view, add or edit, remove. */
+export function NomineeSheet({ onClose }: { onClose: () => void }) {
+  const client = useQueryClient()
+  const query = useQuery({ queryKey: ['nominee'], queryFn: () => api.get<Nominee | null>('patient/me/nominee') })
+  const nominee = query.data
+  const [mode, setMode] = React.useState<'view' | 'edit' | 'remove'>('view')
+  const [removing, setRemoving] = React.useState(false)
+  const { control, handleSubmit, reset, setError, formState } = useForm<NomineeForm>({ resolver: zodResolver(nomineeSchema), defaultValues: NO_NOMINEE })
+  const ready = query.isSuccess
+  const editing = ready && (!nominee || mode === 'edit')
+
+  const edit = () => {
+    if (nominee) reset({ name: nominee.name, relation: nominee.relation, mobile: normalizeMobile(nominee.mobile), email: nominee.email ?? '' })
+    setMode('edit')
+  }
+  const save = handleSubmit(async (form) => {
+    try {
+      const saved = await api.put<Nominee>('patient/me/nominee', { name: form.name, relation: form.relation, mobile: normalizeMobile(form.mobile), email: form.email || null })
+      client.setQueryData(['nominee'], saved)
+      setMode('view')
+      showToast('Nominee saved', 'success')
+    } catch (e) {
+      if (e instanceof ServiceError && e.field && e.field in form) setError(e.field as keyof NomineeForm, { message: e.message })
+      showToast(errorMessage(e, 'We could not save your nominee. Please try again.'), 'critical')
+    }
+  })
+  const remove = async () => {
+    setRemoving(true)
+    try {
+      await api.del('patient/me/nominee')
+      client.setQueryData(['nominee'], null)
+      reset(NO_NOMINEE)
+      setMode('view')
+      showToast('Nominee removed', 'success')
+    } catch (e) {
+      showToast(errorMessage(e, 'We could not remove your nominee. Please try again.'), 'critical')
+    } finally {
+      setRemoving(false)
+    }
+  }
+
+  return (
+    <SheetModal
+      visible
+      onClose={onClose}
+      title="Nominee"
+      subtitle="A nominee can exercise your data rights if you die or can’t act for yourself."
+      footer={
+        editing ? (
+          <Button loading={formState.isSubmitting} onClick={save}>Save nominee</Button>
+        ) : ready && mode === 'remove' ? (
+          <Div className="gap-2.5">
+            <Button variant="danger" loading={removing} onClick={() => void remove()}>Yes, remove</Button>
+            <Button variant="tertiary" disabled={removing} onClick={() => setMode('view')}>Keep nominee</Button>
+          </Div>
+        ) : ready ? (
+          <Div className="gap-2.5">
+            <Button variant="secondary" onClick={edit}>Edit nominee</Button>
+            <Button variant="text" className="!text-critical-600" onClick={() => setMode('remove')}>Remove nominee</Button>
+          </Div>
+        ) : undefined
+      }
+    >
+      {query.isPending ? (
+        <P className="py-4 text-body-sm text-ink-500">Loading…</P>
+      ) : query.isError ? (
+        <StateBlock compact icon={<Users className="h-[24px] w-[24px]" strokeWidth={1.9} />} title="Couldn’t load your nominee" body={errorMessage(query.error)} primary={<Button variant="secondary" onClick={() => void query.refetch()}>Try again</Button>} />
+      ) : editing ? (
+        <Div className="gap-4 pb-2">
+          <FormInput control={control} name="name" label="Full name" required placeholder="As per government ID" />
+          <FormInput control={control} name="relation" label="Relationship to you" required placeholder="Spouse, son, friend…" />
+          <FormInput control={control} name="mobile" mobile label="Mobile number" required placeholder="98490 42187" />
+          <FormInput control={control} name="email" label="Email address" hint="Optional" placeholder="you@example.com" inputMode="email" autoCapitalize="none" />
+        </Div>
+      ) : mode === 'remove' ? (
+        <P className="pb-2 text-body leading-[21px] text-ink-700">Remove {nominee?.name} as your nominee? They will no longer be able to act on your data rights.</P>
+      ) : nominee ? (
+        <Div className="mb-2 rounded-tile bg-ink-50 px-3.5 py-3">
+          <P className="text-body font-semibold text-ink-900">{nominee.name}</P>
+          <P className="text-caption text-ink-500">{[nominee.relation, formatMobile(nominee.mobile), nominee.email].filter(Boolean).join(' · ')}</P>
+        </Div>
+      ) : null}
+    </SheetModal>
+  )
+}
+
+export interface ConsentRecord {
+  kind: 'health_data' | 'guardian'
+  memberName: string | null
+  noticeVersion: string | null
+  givenAt: string
+}
+
+/** Every consent given on this account, newest first. */
+export function ConsentsSheet({ onClose }: { onClose: () => void }) {
+  const consents = useQuery({ queryKey: ['consents'], queryFn: () => api.get<ConsentRecord[]>('patient/me/consents') })
+  return (
+    <SheetModal visible onClose={onClose} title="Your consents" subtitle="What you agreed to, and when.">
+      {consents.isPending ? (
+        <P className="py-4 text-body-sm text-ink-500">Loading…</P>
+      ) : consents.isError ? (
+        <StateBlock compact icon={<FileCheck className="h-[24px] w-[24px]" strokeWidth={1.9} />} title="Couldn’t load your consents" body={errorMessage(consents.error)} primary={<Button variant="secondary" onClick={() => void consents.refetch()}>Try again</Button>} />
+      ) : consents.data.length === 0 ? (
+        <StateBlock compact icon={<FileCheck className="h-[24px] w-[24px]" strokeWidth={1.9} />} title="No consents recorded" />
+      ) : (
+        <Div className="gap-2.5 pb-2">
+          {consents.data.map((c, i) => (
+            <Div key={`${i}-${c.givenAt}`} className="rounded-tile bg-ink-50 px-3.5 py-3">
+              <P className="text-body font-semibold text-ink-900">
+                {c.kind === 'guardian' ? `Storing ${c.memberName ?? 'a child'}’s health information, as parent or guardian` : 'Storing your health information for your care'}
+              </P>
+              <P className="text-caption text-ink-500">{[`Given ${atToDay(c.givenAt)}`, c.noticeVersion ? `Notice version ${c.noticeVersion}` : null].filter(Boolean).join(' · ')}</P>
             </Div>
           ))}
         </Div>

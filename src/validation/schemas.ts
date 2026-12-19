@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { mobileProblem } from '../utils/mobileInput'
 import { HEIGHT_CM, measureError, WEIGHT_KG } from '../domain/medical'
+import { isMinor } from '../store/profile'
 
 const digits = (s: string) => s.replace(/\D/g, '')
 
@@ -53,7 +54,10 @@ export type OtpForm = z.infer<typeof otpSchema>
 
 export const profileSchema = z.object({
   name: personName,
-  dob: z.string().min(1, 'Select your date of birth'),
+  dob: z
+    .string()
+    .min(1, 'Select your date of birth')
+    .refine((d) => !isMinor(d), 'KDC+ accounts are for people aged 18 or over. A parent or guardian can add you to theirs.'),
   gender: z.string().min(1, 'Select your gender'),
   email: z.union([z.literal(''), z.email('Enter a valid email address')]),
   bloodGroup: z.string(),
@@ -88,8 +92,21 @@ export const familySchema = z.object({
   gender: z.string().min(1, 'Select a gender'),
   blood: z.string(),
   mobile: optionalMobile,
+  /** Needed for a child (under 18); already true when it was given before. */
+  guardianConsent: z.boolean(),
+}).refine((f) => !isMinor(f.dob) || f.guardianConsent, {
+  path: ['guardianConsent'],
+  message: 'Confirm that you are this child’s parent or legal guardian and consent to KDC+ storing their health information',
 })
 export type FamilyForm = z.infer<typeof familySchema>
+
+export const nomineeSchema = z.object({
+  name: personName.max(120, 'Keep it under 120 characters'),
+  relation: z.string().trim().min(2, 'Enter how they are related to you').max(40, 'Keep it under 40 characters'),
+  mobile: requiredMobile,
+  email: z.union([z.literal(''), z.email('Enter a valid email address')]),
+})
+export type NomineeForm = z.infer<typeof nomineeSchema>
 
 export const addressSchema = z.object({
   label: z.enum(['Home', 'Office', 'Other']),

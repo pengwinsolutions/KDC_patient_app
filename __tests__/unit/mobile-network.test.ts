@@ -43,8 +43,8 @@ describe('mobile network', () => {
 
   it('sends the code and reads it back', async () => {
     serve([200, { code: 1, message: 'ok', data: { ...ME, mobileNetwork: 'vi' }, errors: null }])
-    const profile = await saveProfile(form, true)
-    expect(bodies[0]).toMatchObject({ mobileNetwork: 'vi', consent: true })
+    const profile = await saveProfile(form, 'v1')
+    expect(bodies[0]).toMatchObject({ mobileNetwork: 'vi', consent: true, consentNoticeVersion: 'v1' })
     expect(profile.mobileNetwork).toBe('Vi')
   })
 
@@ -53,7 +53,7 @@ describe('mobile network', () => {
       [422, { code: 0, message: 'Validation failed', data: null, errors: { mobileNetwork: ['property mobileNetwork should not exist'] } }],
       [200, { code: 1, message: 'ok', data: ME, errors: null }],
     )
-    const profile = await saveProfile(form, true)
+    const profile = await saveProfile(form, 'v1')
     expect(bodies).toHaveLength(2)
     expect(bodies[1]).not.toHaveProperty('mobileNetwork')
     expect(bodies[1]).toMatchObject({ name: 'Asha Sharma', consent: true })
@@ -66,7 +66,7 @@ describe('mobile network', () => {
       [422, { code: 0, message: 'Validation failed', data: null, errors: { state: ['property state should not exist'] } }],
       [200, { code: 1, message: 'ok', data: ME, errors: null }],
     )
-    await saveProfile({ ...form, state: 'Telangana', city: 'Warangal' }, true)
+    await saveProfile({ ...form, state: 'Telangana', city: 'Warangal' }, 'v1')
     expect(bodies[0]).toMatchObject({ mobileNetwork: 'vi', state: 'Telangana', city: 'Warangal' })
     expect(bodies[2]).toMatchObject({ city: 'Warangal' })
     expect(bodies[2]).not.toHaveProperty('state')
@@ -75,7 +75,7 @@ describe('mobile network', () => {
 
   it('still reports other validation errors', async () => {
     serve([422, { code: 0, message: 'Validation failed', data: null, errors: { email: ['email must be an email'] } }])
-    await expect(saveProfile(form, true)).rejects.toMatchObject({ field: 'email' })
+    await expect(saveProfile(form, 'v1')).rejects.toMatchObject({ field: 'email' })
     expect(bodies).toHaveLength(1)
   })
 })

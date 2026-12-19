@@ -89,11 +89,22 @@ export async function loadMe(): Promise<MeView> {
   return me
 }
 
-/** Saves the profile form. `consent` is sent on the first save (onboarding). */
+/** What the patient consents to, as shown beside the checkbox; `version` is sent back with the consent. */
+export interface ConsentNotice {
+  version: string
+  title: string
+  intro: string
+  items: { data: string; purpose: string }[]
+  rights: string[]
+}
+
+export const loadConsentNotice = () => api.pub<ConsentNotice>('legal/consent-notice')
+
 /** Profile fields newer than some deployed servers: left out (with a retry) when the server refuses them. */
 const NEWER_FIELDS = ['mobileNetwork', 'state', 'area']
 
-export async function saveProfile(p: Pick<Profile, 'name' | 'dob' | 'gender' | 'email' | 'bloodGroup' | 'mobileNetwork' | 'state' | 'area'> & { city?: string }, consent = false, photoFile?: PickedFile | null): Promise<Profile> {
+/** Saves the profile form. The first save (onboarding) gives consent: `consentNoticeVersion` is the notice the patient was shown. */
+export async function saveProfile(p: Pick<Profile, 'name' | 'dob' | 'gender' | 'email' | 'bloodGroup' | 'mobileNetwork' | 'state' | 'area'> & { city?: string }, consentNoticeVersion: string | null = null, photoFile?: PickedFile | null): Promise<Profile> {
   const body: Record<string, unknown> = {
     name: p.name.trim(),
     dob: dayToIso(p.dob),
@@ -106,7 +117,10 @@ export async function saveProfile(p: Pick<Profile, 'name' | 'dob' | 'gender' | '
   if (network) body.mobileNetwork = network
   if (p.state?.trim()) body.state = p.state.trim()
   if (p.area?.trim()) body.area = p.area.trim()
-  if (consent) body.consent = true
+  if (consentNoticeVersion !== null) {
+    body.consent = true
+    body.consentNoticeVersion = consentNoticeVersion
+  }
   if (photoFile?.uri) {
     const uploaded = await upload('avatar', photoFile)
     body.photoFileId = uploaded.id

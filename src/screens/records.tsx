@@ -1,6 +1,6 @@
 import { Btn, Div, P, Span } from '../components/primitives/index'
 import React from 'react'
-import { useForm } from 'react-hook-form'
+import { Controller, useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import {
   FileText,
@@ -21,7 +21,7 @@ import {
 import { Screen, DEVICE } from '../components/ui/Screen'
 import { ScreenHeader, LargeHeader, HScroll } from '../components/ui/Nav'
 import { Button, IconButton, StickyBar } from '../components/ui/Button'
-import { Field } from '../components/ui/Inputs'
+import { Checkbox, Field } from '../components/ui/Inputs'
 import { BLOOD_GROUPS, ChoiceChips, FormDate, FormInput, FormSelect } from '../components/forms/Fields'
 import {
   Avatar,
@@ -40,11 +40,12 @@ import { filterTimeline, groupByMonth, timelineEvents, useRecords } from '../sto
 import { showToast } from '../store/toast'
 import { pickPhoto } from '../flows/photo'
 import { openDocument } from '../flows/files'
+import { isMinor } from '../store/profile'
 import { familySchema, formatMobile, normalizeMobile, type FamilyForm } from '../validation/schemas'
 import type { FamilyMember, TimelineEvent } from '../types'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { LIVE } from '../services/config'
-import { errorMessage } from '../services/errors'
+import { errorMessage, ServiceError } from '../services/errors'
 import { addDocument, deleteDocument, loadDocuments, loadRecordCounts, loadTimeline, type DocumentRow } from '../services/live/records'
 import { services } from '../services'
 import type { PickResult } from '../services/documents'
@@ -606,7 +607,7 @@ export function AddFamilyScreen() {
   const family = useFamily.getState()
   const [photo, setPhoto] = React.useState(existing?.photo)
   const [confirmingRemoval, setConfirmingRemoval] = React.useState(false)
-  const { control, handleSubmit, watch, setValue, formState } = useForm<FamilyForm>({
+  const { control, handleSubmit, watch, setValue, setError, formState } = useForm<FamilyForm>({
     resolver: zodResolver(familySchema),
     defaultValues: {
       name: existing?.name ?? '',
@@ -615,8 +616,12 @@ export function AddFamilyScreen() {
       gender: existing?.gender ?? '',
       blood: existing?.blood ?? '',
       mobile: existing?.mobile ? normalizeMobile(existing.mobile) : '',
+      guardianConsent: Boolean(existing?.guardianConsentAt),
     },
   })
+
+  /** A child whose guardian hasn't consented yet (once recorded, it isn't asked again). */
+  const needsGuardian = (dob: string) => isMinor(dob) && !existing?.guardianConsentAt
 
   const save = handleSubmit(async (form) => {
     const member = {
@@ -627,11 +632,13 @@ export function AddFamilyScreen() {
       blood: form.blood || (LIVE ? '' : 'Unknown'),
       photo,
       mobile: form.mobile.trim() ? formatMobile(form.mobile) : undefined,
+      ...(needsGuardian(form.dob) ? { guardianConsent: true as const } : {}),
     }
     try {
       if (existing) await family.update(existing.id, member)
       else await family.add(member)
     } catch (e) {
+      if (e instanceof ServiceError && e.field && e.field in form) setError(e.field as keyof FamilyForm, { message: e.message })
       showToast(errorMessage(e, 'Could not save the family member. Please try again.'), 'critical')
       return
     }
@@ -693,6 +700,22 @@ export function AddFamilyScreen() {
             <FormDate control={control} name="dob" label="Date of birth" required placeholder="DD / MM / YYYY" />
             <FormSelect control={control} name="gender" label="Gender" required placeholder="Select" options={['Male', 'Female', 'Other']} />
           </Div>
+
+          {needsGuardian(watch('dob')) && (
+            <Controller
+              control={control}
+              name="guardianConsent"
+              render={({ field, fieldState }) => (
+                <Field error={fieldState.error?.message}>
+                  <Checkbox
+                    checked={field.value}
+                    onClick={() => field.onChange(!field.value)}
+                    label="I am this child's parent or legal guardian and I consent to KDC+ storing their health information for their care."
+                  />
+                </Field>
+              )}
+            />
+          )}
 
           <Field label="Blood group" hint="Shown to doctors during emergencies.">
             <Div className="flex-row flex-wrap gap-2">

@@ -133,7 +133,7 @@ liveSuite('the patient app on the live backend: account', () => {
     await secure.clearRefreshToken()
     await signIn(doomed, { name: 'Rohan Das', gender: 'Male' })
     await syncOne('family')
-    await useFamily.getState().add({ name: 'Mira Das', relation: 'Daughter', dob: '01 Jun 2015', gender: 'Female', blood: '' })
+    await useFamily.getState().add({ name: 'Mira Das', relation: 'Daughter', dob: '01 Jun 2015', gender: 'Female', blood: '', guardianConsent: true })
     const token = useSession.getState().token!
     const since = smsCount()
     await account.requestDeletionCode()

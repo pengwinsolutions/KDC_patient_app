@@ -552,6 +552,20 @@ describe('records and profile', () => {
     expect(nav.navigate).toHaveBeenCalledWith('family', { replace: true })
   })
 
+  it('asks for a guardian’s consent for a child once', async () => {
+    const ask = 'legal guardian and I consent'
+    nav.params = { id: 'f3' }
+    let r = await render(<AddFamilyScreen />)
+    await press(r.root, 'Save changes')
+    expect(nav.navigate).not.toHaveBeenCalled()
+    await press(r.root, ask)
+    await press(r.root, 'Save changes')
+    expect(nav.navigate).toHaveBeenCalledWith('family', { replace: true })
+    expect(useFamily.getState().members.find((m) => m.id === 'f3')?.guardianConsentAt).toBeTruthy()
+    r = await render(<AddFamilyScreen />)
+    expect(textOf(r.root)).not.toContain(ask)
+  })
+
   it('filters the timeline', async () => {
     const r = await render(<TimelineScreen />)
     await press(r.root, 'Pharmacy')

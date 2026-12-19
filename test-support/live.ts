@@ -61,7 +61,7 @@ export async function signIn(mobile: string, profile?: { name: string; dob?: str
   }
   const view = await me.loadMe()
   if (!view.profileCompleted && profile) {
-    await me.saveProfile({ name: profile.name, dob: profile.dob ?? '14 Mar 1991', gender: profile.gender ?? 'Female', email: '', bloodGroup: 'O+' }, true)
+    await me.saveProfile({ name: profile.name, dob: profile.dob ?? '14 Mar 1991', gender: profile.gender ?? 'Female', email: '', bloodGroup: 'O+' }, (await me.loadConsentNotice()).version)
   }
   return view
 }

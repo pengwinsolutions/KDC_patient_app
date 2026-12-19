@@ -3,11 +3,13 @@ import { helpQuestions, helpTopics } from '../mock-data/mock'
 import { delay } from './latency'
 
 export type NewAddress = Omit<Address, 'id' | 'isDefault'>
-export type NewFamilyMember = Omit<FamilyMember, 'id' | 'records' | 'primary' | 'age'>
+/** Sent when a parent or guardian has just consented for a child (under 18). */
+export type GuardianConsent = { guardianConsent?: true }
+export type NewFamilyMember = Omit<FamilyMember, 'id' | 'records' | 'primary' | 'age' | 'guardianConsentAt'> & GuardianConsent
 
 export interface FamilyService {
   add(member: NewFamilyMember, age: number): Promise<FamilyMember>
-  update(member: FamilyMember): Promise<FamilyMember>
+  update(member: FamilyMember & GuardianConsent): Promise<FamilyMember>
   remove(id: string): Promise<void>
 }
 
@@ -35,9 +37,12 @@ export interface HelpService {
 let serial = 0
 const uid = (prefix: string) => `${prefix}${Date.now().toString(36)}${(serial++).toString(36)}`
 
+const recordConsent = ({ guardianConsent, ...m }: FamilyMember & GuardianConsent): FamilyMember =>
+  guardianConsent ? { ...m, guardianConsentAt: new Date().toISOString() } : m
+
 export const mockFamilyService: FamilyService = {
-  add: (m, age) => delay({ ...m, id: uid('f'), age, records: 0 }),
-  update: (m) => delay(m),
+  add: (m, age) => delay(recordConsent({ ...m, id: uid('f'), age, records: 0 })),
+  update: (m) => delay(recordConsent(m)),
   remove: () => delay(undefined),
 }
 

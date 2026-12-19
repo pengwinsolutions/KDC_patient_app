@@ -4,6 +4,7 @@ import { mobileInput, mobileProblem } from '../utils/mobileInput'
 import { BackHandler, StatusBar } from 'react-native'
 import { Controller, useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
+import { useQuery } from '@tanstack/react-query'
 import {
   Video,
   Building2,
@@ -25,6 +26,7 @@ import { Logo, EcgLine } from '../components/ui/Logo'
 import { Button, IconButton, StickyBar } from '../components/ui/Button'
 import { Field, OtpInput, Checkbox } from '../components/ui/Inputs'
 import { BLOOD_GROUPS, ChoiceChips, FormDate, FormInput, FormSelect } from '../components/forms/Fields'
+import { StateBlock } from '../components/ui/Feedback'
 import { ProgressDots, StepBar, Avatar } from '../components/ui/Display'
 import { SCENE } from '../mock-data/media'
 import { devLaunch, useNav } from '../navigation/navigation'
@@ -36,7 +38,7 @@ import { errorMessage, ServiceError } from '../services/errors'
 import { restoreFailureMessage, restoreSession } from '../services/live/http'
 import { OFFLINE_BODY, OFFLINE_TITLE, OfflineState } from '../components/ui/Offline'
 import { deviceOffline, onReconnect } from '../store/connectivity'
-import { loadMe, saveProfile } from '../services/live/me'
+import { loadConsentNotice, loadMe, saveProfile, type ConsentNotice } from '../services/live/me'
 import { syncAll } from '../services/live/sync'
 import {
   formatMobile,
@@ -616,6 +618,17 @@ export function OtpScreen() {
 
 /* =============================================== 08 — Profile setup ======= */
 
+const DEMO_NOTICE: ConsentNotice = {
+  version: 'demo',
+  title: 'What you are agreeing to',
+  intro: 'KDC+ needs your consent to store and use this information.',
+  items: [
+    { data: 'Name, date of birth, gender and contact details', purpose: 'to run your account and identify you to your doctor' },
+    { data: 'Medical information, prescriptions and reports', purpose: 'to provide your care' },
+  ],
+  rights: ['You can download a copy of your data or delete your account at any time in Settings.'],
+}
+
 export function ProfileSetupScreen() {
   const nav = useNav()
   const profile = useProfile((s) => s.profile)
@@ -628,7 +641,10 @@ export function ProfileSetupScreen() {
      and the wizard must not turn into the edit page meanwhile (or if loading then fails). */
   const [registering] = React.useState(() => !useSession.getState().profileComplete)
   const [step, setStep] = React.useState<1 | 2 | 3>(1)
-  const { control, handleSubmit, watch, setValue, formState, trigger } = useForm<ProfileForm>({
+  // Never refetched while the screen is open: the version sent must be the one the patient read.
+  const noticeQuery = useQuery({ queryKey: ['consent-notice'], queryFn: loadConsentNotice, enabled: LIVE && registering, staleTime: Infinity })
+  const notice = LIVE ? noticeQuery.data : DEMO_NOTICE
+  const { control, handleSubmit, watch, setValue, setError, formState, trigger } = useForm<ProfileForm>({
     resolver: zodResolver(profileSchema),
     defaultValues: {
       name: profile.name,
@@ -660,14 +676,26 @@ export function ProfileSetupScreen() {
     setStep((s) => (s < 3 ? ((s + 1) as 2 | 3) : s))
   }
 
+  /** A field on an earlier step is wrong: go back to it. */
+  const showStepOf = (errors: Partial<Record<string, unknown>>) => {
+    if (!registering) return
+    if (errors.name || errors.dob || errors.gender || errors.mobileNetwork || errors.state || errors.city || errors.cityOther || errors.area || errors.areaOther) setStep(1)
+    else if (errors.email) setStep(2)
+  }
+
   const save = handleSubmit(
     async (form) => {
       if (LIVE) {
         const firstSave = registering
+        if (firstSave && !notice) return
         try {
-          await saveProfile({ name: form.name, dob: form.dob, gender: form.gender, email: form.email, bloodGroup: form.bloodGroup, mobileNetwork: form.mobileNetwork, state: form.state, city: cityOf(form), area: areaOf(form) }, firstSave, photoFile)
+          await saveProfile({ name: form.name, dob: form.dob, gender: form.gender, email: form.email, bloodGroup: form.bloodGroup, mobileNetwork: form.mobileNetwork, state: form.state, city: cityOf(form), area: areaOf(form) }, firstSave && notice ? notice.version : null, photoFile)
           if (firstSave) await syncAll()
         } catch (e) {
+          if (e instanceof ServiceError && e.field && e.field in form) {
+            setError(e.field as keyof ProfileForm, { message: e.message })
+            showStepOf({ [e.field]: true })
+          }
           showToast(errorMessage(e, 'We could not save your profile. Please try again.'), 'critical')
           return
         }
@@ -703,19 +731,14 @@ export function ProfileSetupScreen() {
         nav.resetTo('home', 'home')
       }
     },
-    // A field on an earlier step is wrong: go back to it.
-    (errors) => {
-      if (!registering) return
-      if (errors.name || errors.dob || errors.gender || errors.mobileNetwork || errors.state || errors.city || errors.cityOther || errors.area || errors.areaOther) setStep(1)
-      else if (errors.email) setStep(2)
-    },
+    showStepOf,
   )
 
   const aboutFields = (
     <>
       <FormInput control={control} name="name" label="Full name" required placeholder="As per government ID" />
       <Div className=" grid-cols-2 gap-3">
-        <FormDate control={control} name="dob" label="Date of birth" required />
+        <FormDate control={control} name="dob" label="Date of birth" required hint="Accounts are for people aged 18 or over" />
         <FormSelect control={control} name="gender" label="Gender" required options={['Male', 'Female', 'Other']} />
       </Div>
       <FormSelect
@@ -810,20 +833,45 @@ export function ProfileSetupScreen() {
       />
     </>
   )
-  const consentField = (
-    <Controller
-      control={control}
-      name="consent"
-      render={({ field, fieldState }) => (
-        <Field error={fieldState.error?.message}>
-          <Checkbox
-            checked={field.value}
-            onClick={() => field.onChange(!field.value)}
-            label={<>I consent to KDC+ storing my health information securely for the purpose of providing care.</>}
-          />
-        </Field>
-      )}
-    />
+  const consentField = !notice ? (
+    noticeQuery.isError ? (
+      <StateBlock
+        compact
+        icon={<ShieldCheck className="h-[24px] w-[24px]" strokeWidth={1.9} />}
+        title="Couldn’t load the consent notice"
+        body={errorMessage(noticeQuery.error)}
+        primary={<Button variant="secondary" loading={noticeQuery.isFetching} onClick={() => void noticeQuery.refetch()}>Try again</Button>}
+      />
+    ) : (
+      <P className="text-body-sm text-ink-500">Loading the consent notice…</P>
+    )
+  ) : (
+    <Div className="gap-3">
+      <P className="text-body font-semibold text-ink-900">{notice.title}</P>
+      <P className="text-body-sm leading-[19px] text-ink-600">{notice.intro}</P>
+      {notice.items.map((i) => (
+        <P key={i.data} className="text-body-sm leading-[19px] text-ink-600">
+          • <Span className="font-semibold text-ink-900">{i.data}</Span>: {i.purpose}
+        </P>
+      ))}
+      <P className="text-body-sm font-semibold text-ink-900">Your rights</P>
+      {notice.rights.map((r) => (
+        <P key={r} className="text-body-sm leading-[19px] text-ink-600">• {r}</P>
+      ))}
+      <Controller
+        control={control}
+        name="consent"
+        render={({ field, fieldState }) => (
+          <Field error={fieldState.error?.message}>
+            <Checkbox
+              checked={field.value}
+              onClick={() => field.onChange(!field.value)}
+              label={<>I consent to KDC+ storing my health information securely for the purpose of providing care.</>}
+            />
+          </Field>
+        )}
+      />
+    </Div>
   )
 
   /* ------------------------------------------------- editing later: one page */
@@ -959,7 +1007,7 @@ export function ProfileSetupScreen() {
             </Div>
             <Div className="gap-3 rounded-card bg-white p-4 shadow-tile">
               {[
-                { Icon: Lock, text: 'Your records are encrypted and only your doctors see them.' },
+                { Icon: Lock, text: 'Your records are private. We share them only with the doctors, labs and pharmacies you use.' },
                 { Icon: EyeOff, text: 'KDC+ never sells or shares your health data for advertising.' },
                 { Icon: ShieldCheck, text: 'You can download a copy of your data or delete your account at any time in Settings.' },
               ].map(({ Icon, text }) => (
@@ -980,7 +1028,7 @@ export function ProfileSetupScreen() {
             {step === 2 && !watch('email') && !watch('bloodGroup') ? 'Skip for now' : 'Continue'}
           </Button>
         ) : (
-          <Button loading={formState.isSubmitting} onClick={save} icon={<Check className="h-[18px] w-[18px]" strokeWidth={2.6} />}>
+          <Button loading={formState.isSubmitting} disabled={!notice} onClick={save} icon={<Check className="h-[18px] w-[18px]" strokeWidth={2.6} />}>
             Create my account
           </Button>
         )}

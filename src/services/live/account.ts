@@ -4,7 +4,7 @@
  */
 import type { Address, FamilyMember, MedicalInfo, Profile } from '../../types'
 import { parseMeasure, toApiBlood } from '../../domain/medical'
-import type { AddressesService, FamilyService, ProfileService } from '../account'
+import type { AddressesService, FamilyService, GuardianConsent, ProfileService } from '../account'
 import { formatMobile, normalizeMobile } from '../../validation/schemas'
 import { ServiceError } from '../errors'
 import { api } from './http'
@@ -26,6 +26,7 @@ export interface MemberView {
   email: string | null
   photoFileId: number | null
   records: number
+  guardianConsentAt?: string | null
 }
 
 export function toMember(m: MemberView): FamilyMember {
@@ -40,12 +41,13 @@ export function toMember(m: MemberView): FamilyMember {
     primary: m.isSelf || undefined,
     records: m.records ?? 0,
     mobile: m.mobile ? formatMobile(m.mobile) : undefined,
+    guardianConsentAt: m.guardianConsentAt,
   }
 }
 
 const RELATIONS = ['spouse', 'son', 'daughter', 'mother', 'father', 'other']
 
-function memberBody(m: Pick<FamilyMember, 'name' | 'relation' | 'dob' | 'gender' | 'blood' | 'mobile'>, withRelation: boolean) {
+function memberBody(m: Pick<FamilyMember, 'name' | 'relation' | 'dob' | 'gender' | 'blood' | 'mobile'> & GuardianConsent, withRelation: boolean) {
   const relation = lower(m.relation)
   const body: Record<string, unknown> = {
     name: m.name.trim(),
@@ -54,6 +56,7 @@ function memberBody(m: Pick<FamilyMember, 'name' | 'relation' | 'dob' | 'gender'
     bloodGroup: toApiBlood(m.blood),
     mobile: m.mobile ? normalizeMobile(m.mobile) : null,
   }
+  if (m.guardianConsent) body.guardianConsent = true
   if (withRelation) body.relation = RELATIONS.includes(relation) ? relation : 'other'
   return body
 }
